@@ -6,7 +6,9 @@
 //! types and serializes back unchanged.
 //!
 //! Wire types never leak inward: domain and application crates do not depend on this crate
-//! (ADR-0010). Mapping between wire and domain types is added here as use cases need it.
+//! (ADR-0010). Mapping between wire and domain types is added here as use cases need it:
+//! [`mapping`] turns a graph and its diagnostics into wire nodes, edges and diagnostics
+//! (ENG-05).
 //!
 //! Consumer rule: unknown JSON properties are ignored when reading, so a newer producer that
 //! adds fields does not break an older reader (contracts/README.md).
@@ -15,6 +17,7 @@
 
 pub mod analysis;
 pub mod jsonrpc;
+pub mod mapping;
 pub mod version;
 
 pub use version::{CONTRACT_VERSION, PROTOCOL_VERSION};

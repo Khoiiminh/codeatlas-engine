@@ -81,9 +81,14 @@ Two side findings: on Windows, the first read of freshly written files was about
   - The analysis runs on a worker thread with a 256 MiB stack. A 3,000-file import chain passes, and overflows on a 1 MiB stack.
   - The benchmark adds the semantic pass and asserts its relationship count. On the development machine, for 1,000,330 lines: 7.88 s and an analyzer peak of 1.55 GB, so scan, parse and semantic pass take 8.56 s, within the 30 s and 3 GB budget. The pass is one process, so it uses one core; ENG-05 adds the graph build.
   - The `rust`, `portability` and `benchmark` jobs install Node and the analyzer, so the semantic tests run on all three systems (decision 7).
+- 2026-11-28 (ENG-05, [ADR-0016](0016-unified-graph-and-evidence-precedence.md)):
+  - `BuildGraph` checks cancellation every 256 files and reports `Phase::Graph` per file; `AnalyzeRepository` runs every phase on one `RunContext`. Tests cancel in the parse and the graph phase and get no result.
+  - The deferred question of streaming results to a sink is answered by measurement: the graph of 1 million lines holds 104,825 nodes and 182,695 edges, and the engine process peaked at 0.26 GB, next to the analyzer's 1.49 GB. Results stay one report; LOC-01 reconsiders when storage is added.
+  - The benchmark adds the graph build, twice: from the semantic report, and without semantic results (the fallback), each with its node, edge and site counts asserted. On Linux it also reports the engine's own peak memory (`VmHWM`).
+  - Measured alternately with the merged ENG-04 code, because the development machine ran about 2.5 times slower than for ENG-04 (the ENG-04 code itself took 22.4 to 22.7 s for scan, parse and semantic pass, against 8.56 s then): the graph build takes 1.20 to 1.26 s, parsing with module sites 1.35 to 1.37 s on 20 threads against 1.27 to 1.31 s, the semantic pass is unchanged, and the full analysis takes 25.2 to 26.5 s, within the 30 s budget on the slowed machine.
 - RT-02: the runtime maps `Progress` to `$/progress` notifications and `$/cancelRequest` to a `CancelFlag`, and checks the 1 s cancellation budget end to end.
 
 ## Related records
 
-- [ADR-0015](0015-typescript-semantic-analysis.md) (the semantic pass), [ADR-0005](0005-inter-process-communication.md) (progress and cancellation on the wire), [ADR-0010](0010-engine-clean-architecture-layering.md) (layers and ports), [ADR-0004](0004-hybrid-analysis-engine.md) (analysis pipeline)
+- [ADR-0015](0015-typescript-semantic-analysis.md) (the semantic pass), [ADR-0016](0016-unified-graph-and-evidence-precedence.md) (the graph build), [ADR-0005](0005-inter-process-communication.md) (progress and cancellation on the wire), [ADR-0010](0010-engine-clean-architecture-layering.md) (layers and ports), [ADR-0004](0004-hybrid-analysis-engine.md) (analysis pipeline)
 - Traceable Implementation Plan v1.2: ARC-01, ENG-04, ENG-05, RT-02, RT-03

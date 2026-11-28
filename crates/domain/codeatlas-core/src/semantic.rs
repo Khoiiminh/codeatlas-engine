@@ -22,12 +22,15 @@
 //!   guessed (ADR-0004).
 //! - **Order.** Relationships are sorted by position in the file, so the result does not
 //!   depend on the order in which an analyser reported them.
+//! - **Evidence.** Each relationship carries semantic evidence from the resolver that reported
+//!   it; ENG-05 adds other analysers' evidence ([`crate::evidence`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::evidence::{AnalyzerName, Evidence, EvidenceKind};
 use crate::source::RepoPath;
-use crate::symbol::{Symbol, SymbolId};
+use crate::symbol::{Symbol, SymbolId, bounded_id};
 use crate::text::{Position, Range, SourceLocation};
 
 /// Why a relationship has no target. The wire values are the contract's `UnresolvedReason`.
@@ -157,6 +160,9 @@ pub struct SemanticFacts {
 /// The kind of a relationship. The wire values are the contract's `EdgeKind` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RelationKind {
+    /// A file or symbol declares a symbol: a file its module-scope symbols, a class, interface
+    /// or namespace its members. Built from the parser's symbols (ENG-05), never by [`link`].
+    Contains,
     Imports,
     Exports,
     Calls,
@@ -166,9 +172,20 @@ pub enum RelationKind {
 }
 
 impl RelationKind {
+    pub const ALL: [RelationKind; 7] = [
+        RelationKind::Contains,
+        RelationKind::Imports,
+        RelationKind::Exports,
+        RelationKind::Calls,
+        RelationKind::References,
+        RelationKind::Extends,
+        RelationKind::Implements,
+    ];
+
     /// The contract's wire value.
     pub fn as_str(self) -> &'static str {
         match self {
+            RelationKind::Contains => "contains",
             RelationKind::Imports => "imports",
             RelationKind::Exports => "exports",
             RelationKind::Calls => "calls",
@@ -196,12 +213,13 @@ pub enum Endpoint {
 
 impl Endpoint {
     /// The node id, as in the contract examples and the FND-04 golden files: `file:<path>`,
-    /// `symbol:<path>#<qualifiedName>` or `external:<specifier>`.
+    /// `symbol:<path>#<qualifiedName>` or `external:<specifier>`. Like a symbol id, an id
+    /// longer than the contract's 512 characters ends in a hash of the full id.
     pub fn id(&self) -> String {
         match self {
-            Endpoint::File(path) => format!("file:{path}"),
+            Endpoint::File(path) => bounded_id(format!("file:{path}")),
             Endpoint::Symbol(id) => id.as_str().to_string(),
-            Endpoint::External(specifier) => format!("external:{specifier}"),
+            Endpoint::External(specifier) => bounded_id(format!("external:{specifier}")),
         }
     }
 }
@@ -216,8 +234,8 @@ pub enum RelationTarget {
     },
 }
 
-/// A relationship found by semantic analysis, before ENG-05 merges it with other evidence
-/// into a graph edge.
+/// A relationship at one place in a source file, with the evidence for it. ENG-05 merges the
+/// relationships between the same two nodes into one graph edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relationship {
     pub kind: RelationKind,
@@ -226,6 +244,8 @@ pub struct Relationship {
     /// The specifier or name in the source file.
     pub location: SourceLocation,
     pub type_only: bool,
+    /// Never empty; strongest first ([`crate::evidence::normalize_evidence`]).
+    pub evidence: Vec<Evidence>,
 }
 
 /// The symbols of a set of files, indexed for [`link`].
@@ -312,13 +332,19 @@ fn contains(range: &Range, at: Position) -> bool {
     range.start() <= at && at < range.end()
 }
 
-/// The relationships of the file at `path`, from its semantic facts and the symbol table of
-/// the analysed files. See the module documentation for the rules.
-pub fn link(path: &RepoPath, facts: &SemanticFacts, symbols: &SymbolTable) -> Vec<Relationship> {
+/// The relationships of the file at `path`, from the semantic facts `resolver` reported and
+/// the symbol table of the analysed files. See the module documentation for the rules.
+pub fn link(
+    path: &RepoPath,
+    facts: &SemanticFacts,
+    symbols: &SymbolTable,
+    resolver: &AnalyzerName,
+) -> Vec<Relationship> {
     let at = |range: Range| SourceLocation {
         path: path.clone(),
         range,
     };
+    let evidence = || vec![Evidence::new(EvidenceKind::Semantic, resolver)];
     let mut out = Vec::with_capacity(facts.modules.len() + facts.references.len());
     for module in &facts.modules {
         let kind = match module.kind {
@@ -341,6 +367,7 @@ pub fn link(path: &RepoPath, facts: &SemanticFacts, symbols: &SymbolTable) -> Ve
             target,
             location: at(module.range),
             type_only: module.type_only,
+            evidence: evidence(),
         });
     }
     for reference in &facts.references {
@@ -377,6 +404,7 @@ pub fn link(path: &RepoPath, facts: &SemanticFacts, symbols: &SymbolTable) -> Ve
             target,
             location: at(reference.range),
             type_only: false,
+            evidence: evidence(),
         });
     }
     // Stable: relationships at the same place keep the analyser's order.
@@ -439,6 +467,10 @@ mod tests {
 
     fn id(s: &str) -> SymbolId {
         SymbolId::new(&path("room.ts"), s)
+    }
+
+    fn typescript() -> AnalyzerName {
+        AnalyzerName::new("typescript").unwrap()
     }
 
     #[test]
@@ -549,25 +581,30 @@ mod tests {
                 },
             ],
         };
-        let summary: Vec<(String, String, String, String, bool)> =
-            link(&path("room.ts"), &facts, &table())
+        let linked = link(&path("room.ts"), &facts, &table(), &typescript());
+        assert!(
+            linked
                 .iter()
-                .map(|r| {
-                    let target = match &r.target {
-                        RelationTarget::Resolved(e) => e.id(),
-                        RelationTarget::Unresolved { specifier, reason } => {
-                            format!("? {specifier} ({reason})")
-                        }
-                    };
-                    (
-                        r.kind.to_string(),
-                        r.from.id(),
-                        target,
-                        r.location.range.start().to_string(),
-                        r.type_only,
-                    )
-                })
-                .collect();
+                .all(|r| r.evidence == [Evidence::new(EvidenceKind::Semantic, &typescript())])
+        );
+        let summary: Vec<(String, String, String, String, bool)> = linked
+            .iter()
+            .map(|r| {
+                let target = match &r.target {
+                    RelationTarget::Resolved(e) => e.id(),
+                    RelationTarget::Unresolved { specifier, reason } => {
+                        format!("? {specifier} ({reason})")
+                    }
+                };
+                (
+                    r.kind.to_string(),
+                    r.from.id(),
+                    target,
+                    r.location.range.start().to_string(),
+                    r.type_only,
+                )
+            })
+            .collect();
         let row = |k: &str, f: &str, t: &str, at: &str, type_only| {
             (k.into(), f.into(), t.into(), at.into(), type_only)
         };
@@ -628,8 +665,8 @@ mod tests {
         let mut reversed = facts.clone();
         reversed.references.reverse();
         let table = table();
-        let a = link(&path("room.ts"), &facts, &table);
-        assert_eq!(a, link(&path("room.ts"), &reversed, &table));
+        let a = link(&path("room.ts"), &facts, &table, &typescript());
+        assert_eq!(a, link(&path("room.ts"), &reversed, &table, &typescript()));
         let lines: Vec<u32> = a.iter().map(|r| r.location.range.start().line).collect();
         assert_eq!(lines, [2, 7, 12]);
     }
@@ -667,17 +704,10 @@ mod tests {
             UnresolvedReason::ALL.map(UnresolvedReason::as_str),
             ["not_found", "ambiguous", "dynamic", "unsupported"]
         );
-        let kinds = [
-            RelationKind::Imports,
-            RelationKind::Exports,
-            RelationKind::Calls,
-            RelationKind::References,
-            RelationKind::Extends,
-            RelationKind::Implements,
-        ];
         assert_eq!(
-            kinds.map(RelationKind::as_str),
+            RelationKind::ALL.map(RelationKind::as_str),
             [
+                "contains",
                 "imports",
                 "exports",
                 "calls",
@@ -691,5 +721,17 @@ mod tests {
             "external:node:http"
         );
         assert_eq!(Endpoint::File(path("a/b.ts")).id(), "file:a/b.ts");
+    }
+
+    #[test]
+    fn long_node_ids_are_bounded_like_symbol_ids() {
+        let long = "d/".repeat(300) + "x.ts";
+        let id = Endpoint::File(path(&long)).id();
+        assert_eq!(id.chars().count(), SymbolId::MAX_CHARS);
+        assert!(id.starts_with("file:d/d/"));
+        let other = Endpoint::File(path(&("e/".repeat(300) + "x.ts"))).id();
+        assert_ne!(id, other);
+        let external = Endpoint::External("p".repeat(600)).id();
+        assert_eq!(external.chars().count(), SymbolId::MAX_CHARS);
     }
 }

@@ -10,3 +10,5 @@ tests/fixtures/** text eol=lf
 crates/adapters/codeatlas-parser-treesitter/tests/cases/** -text
 # ENG-03: the same for the symbol cases (expected ranges depend on the exact bytes).
 crates/adapters/codeatlas-parser-treesitter/tests/symbols/** -text
+# ENG-05: the module cases; expected positions are columns on LF-separated lines.
+crates/adapters/codeatlas-parser-treesitter/tests/modules/** text eol=lf

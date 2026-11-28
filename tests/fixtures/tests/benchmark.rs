@@ -16,6 +16,11 @@
 //! ENG-04: when the TypeScript analyzer can run (Node and `npm ci` in
 //! `packages/typescript-analyzer`; CI must have both), the semantic pass is timed too, and every
 //! file must yield exactly its relationships: one import, 49 enum references and one `new`.
+//!
+//! ENG-05: the graph build is timed twice, from the semantic report (or with no semantic
+//! results, when the analyzer cannot run) and in the fallback with no semantic results, and the
+//! graphs must have exactly their nodes, edges and sites. On Linux the engine's own peak memory
+//! is reported too (`VmHWM`).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -26,8 +31,8 @@ use std::time::{Duration, Instant};
 mod semantic_support;
 
 use codeatlas_application::{
-    ParseLimits, ParseReport, ParseSources, ResolveSemantics, RunContext, ScanOptions,
-    ScanRepository,
+    BuildGraph, GraphReport, LanguageParser, ParseLimits, ParseReport, ParseSources,
+    ResolveSemantics, RunContext, ScanOptions, ScanRepository, SemanticReport,
 };
 use codeatlas_core::Inventory;
 use codeatlas_parser_treesitter::TreeSitterParser;
@@ -42,6 +47,33 @@ const SYMBOLS_PER_FILE: usize = 4 + 1 + 1 + 1 + 2 + METHODS_PER_CLASS + 1;
 /// Per file: the import, the enum read in the field initializer and two in each method, and
 /// `new Service{i}()` in the function.
 const RELATIONSHIPS_PER_FILE: usize = 1 + 1 + 2 * METHODS_PER_CLASS + 1;
+
+/// Graph edges per file: a `contains` edge per symbol, the import, the field's reference to the
+/// enum, one edge per method to the enum (with two sites each), and the `new`.
+const EDGES_PER_FILE: usize = SYMBOLS_PER_FILE + 1 + 1 + METHODS_PER_CLASS + 1;
+
+/// Graph edges per file without semantic results: the `contains` edges and the import, whose
+/// target is inferred.
+const FALLBACK_EDGES_PER_FILE: usize = SYMBOLS_PER_FILE + 1;
+
+/// The engine's own peak resident memory, where the operating system reports it simply.
+fn engine_peak_memory_bytes() -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+fn graph(inventory: &Inventory, parsed: ParseReport, semantic: SemanticReport) -> GraphReport {
+    BuildGraph::execute(
+        inventory,
+        parsed,
+        semantic,
+        &TreeSitterParser.analyzer(),
+        &RunContext::detached(),
+    )
+    .unwrap()
+}
 
 /// ADR-0014 budget for scanning, parsing and extracting symbols, per million lines, on the
 /// reference machine (8 logical cores, SSD, files already read once).
@@ -203,6 +235,35 @@ fn engine_throughput() {
         "| Scan + parse, {threads} threads | {total:.2?}; budget {budget:.2?} on the 8-thread reference machine |"
     );
 
+    // ENG-05 fallback: the graph without semantic results, every import target inferred.
+    let (fallback, fallback_time) = timed(|| {
+        graph(
+            &inventory,
+            one,
+            SemanticReport {
+                unavailable: Some("not used for this measure".into()),
+                ..SemanticReport::default()
+            },
+        )
+    });
+    let stats = fallback.graph.stats();
+    assert!(
+        fallback.dropped.is_empty(),
+        "{:?}",
+        fallback.dropped.first()
+    );
+    assert_eq!(stats.nodes(), files * (1 + SYMBOLS_PER_FILE));
+    assert_eq!(stats.edges, files * FALLBACK_EDGES_PER_FILE);
+    assert_eq!(stats.edges_by_evidence[2], files, "every import inferred");
+    assert_eq!(fallback.evidence.inferred_files, files);
+    let _ = writeln!(
+        table,
+        "| Graph without semantic results (fallback) | {fallback_time:.2?}, {} nodes, {} edges |",
+        stats.nodes(),
+        stats.edges
+    );
+    drop(fallback);
+
     if let Some(resolver) = semantic_support::analyzer() {
         let (report, semantic_time) = timed(|| {
             ResolveSemantics::new(&resolver)
@@ -216,25 +277,59 @@ fn engine_throughput() {
             files * RELATIONSHIPS_PER_FILE,
             "relationships"
         );
-        let full = total + semantic_time;
-        let full_budget = FULL_BUDGET_PER_MILLION_LINES.mul_f64(lines as f64 / 1_000_000.0);
         let memory = report.peak_memory_bytes.unwrap_or(0);
+        let relationships = report.relationships.len();
+        let (built, graph_time) = timed(|| graph(&inventory, many, report));
+        let stats = built.graph.stats();
+        assert!(built.dropped.is_empty(), "{:?}", built.dropped.first());
+        assert_eq!(stats.nodes(), files * (1 + SYMBOLS_PER_FILE));
+        assert_eq!(stats.edges, files * EDGES_PER_FILE);
+        assert_eq!(
+            stats.sites,
+            files * (SYMBOLS_PER_FILE + RELATIONSHIPS_PER_FILE)
+        );
+        assert_eq!(
+            built.evidence.corroborated_sites, files,
+            "every import corroborated"
+        );
+        assert_eq!(
+            (
+                built.evidence.semantic_only_sites,
+                built.evidence.unconfirmed_sites
+            ),
+            (0, 0)
+        );
+        let full = total + semantic_time + graph_time;
+        let full_budget = FULL_BUDGET_PER_MILLION_LINES.mul_f64(lines as f64 / 1_000_000.0);
         let _ = writeln!(
             table,
-            "| Semantic pass (TypeScript, 1 process) | {semantic_time:.2?} ({}), {} relationships, analyzer peak {:.2} GB |",
+            "| Semantic pass (TypeScript, 1 process) | {semantic_time:.2?} ({}), {relationships} relationships, analyzer peak {:.2} GB |",
             rate(lines, semantic_time),
-            report.relationships.len(),
             memory as f64 / 1e9
         );
         let _ = writeln!(
             table,
-            "| Full analysis so far (scan + parse + semantic) | {full:.2?}; budget {full_budget:.2?} and {:.0} GB on the reference machine |",
+            "| Graph build (evidence, edges, invariants) | {graph_time:.2?}, {} nodes, {} edges, {} sites |",
+            stats.nodes(),
+            stats.edges,
+            stats.sites
+        );
+        let _ = writeln!(
+            table,
+            "| Full analysis (scan + parse + semantic + graph) | {full:.2?}; budget {full_budget:.2?} and {:.0} GB on the reference machine |",
             FULL_MEMORY_BUDGET_BYTES as f64 / 1e9
         );
     } else {
         let _ = writeln!(
             table,
             "| Semantic pass | not run: the TypeScript analyzer is not available here |"
+        );
+    }
+    if let Some(peak) = engine_peak_memory_bytes() {
+        let _ = writeln!(
+            table,
+            "| Engine peak memory (this process) | {:.2} GB |",
+            peak as f64 / 1e9
         );
     }
     println!("{table}");

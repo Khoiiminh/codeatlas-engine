@@ -1,4 +1,5 @@
-//! Shared by the ENG-04 tests: the analyzer of this checkout, and one full analysis.
+//! Shared by the ENG-04 and ENG-05 tests: the analyzer of this checkout, one semantic pass, one
+//! full analysis, and a resolver that is never available.
 
 #![allow(dead_code)]
 
@@ -8,9 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codeatlas_application::{
-    ParseLimits, ParseSources, ResolveSemantics, RunContext, ScanOptions, ScanRepository,
-    SemanticReport,
+    Analysis, AnalyzeOptions, AnalyzeRepository, ParseLimits, ParseSources, ResolveSemantics,
+    RunContext, ScanOptions, ScanRepository, SemanticError, SemanticOutput, SemanticReport,
+    SemanticResolver,
 };
+use codeatlas_core::{AnalyzerName, SourceFile};
 use codeatlas_parser_treesitter::TreeSitterParser;
 use codeatlas_scanner_fs::{FsSourceReader, FsSourceScanner};
 use codeatlas_semantic_typescript::{AnalyzerCommand, TypeScriptResolver};
@@ -60,4 +63,35 @@ pub fn analyse(root: &Path, resolver: &TypeScriptResolver) -> SemanticReport {
     ResolveSemantics::new(resolver)
         .execute(root, &inventory, &parsed, &run)
         .unwrap()
+}
+
+/// The whole analysis of `root` (ENG-05), on `workers` threads.
+pub fn full_analysis(root: &Path, resolver: &dyn SemanticResolver, workers: usize) -> Analysis {
+    let run = RunContext::detached().with_workers(NonZeroUsize::new(workers).unwrap());
+    AnalyzeRepository::new(
+        &FsSourceScanner,
+        &FsSourceReader,
+        &TreeSitterParser,
+        resolver,
+    )
+    .execute(root, &AnalyzeOptions::default(), &run)
+    .unwrap()
+}
+
+/// A semantic resolver that cannot run, as when Node is missing.
+pub struct Unavailable;
+
+impl SemanticResolver for Unavailable {
+    fn analyzer(&self) -> AnalyzerName {
+        AnalyzerName::new("typescript").unwrap()
+    }
+
+    fn resolve(
+        &self,
+        _: &Path,
+        _: &[SourceFile],
+        _: &RunContext<'_>,
+    ) -> Result<SemanticOutput, SemanticError> {
+        Err(SemanticError::Unavailable("no Node.js runtime".into()))
+    }
 }

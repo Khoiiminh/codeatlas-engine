@@ -264,8 +264,26 @@ class FileWalker {
 
     run(): FileFacts {
         this.visit(this.sf);
+        this.importTypes(this.sf);
         return { modules: this.modules, references: this.references };
     }
+
+    /**
+     * Every `import("x")` type in the file, wherever a type can be: an annotation, a type
+     * argument (`Promise<import("x").T>`, `implements E<import("x").T>`, `new C<…>()`), a union.
+     * `visit` stops at the first type node, because types are not references, so this pass
+     * finds them instead (ENG-05 found nested ones missing by comparing with the parser).
+     */
+    private importTypes = (node: ts.Node): void => {
+        if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) return;
+        if (
+            ts.isImportTypeNode(node) &&
+            ts.isLiteralTypeNode(node.argument) &&
+            ts.isStringLiteral(node.argument.literal)
+        )
+            this.module("import", node.argument.literal, true);
+        ts.forEachChild(node, this.importTypes);
+    };
 
     private range(node: ts.Node): WireRange {
         return [...this.lines.position(node.getStart(this.sf)), ...this.lines.position(node.getEnd())];
@@ -319,12 +337,9 @@ class FileWalker {
                 if (!ts.isIdentifier(skipOuter(n.expression))) this.visit(n.expression);
                 return;
             }
-            case SK.ImportType: {
-                const n = node as ts.ImportTypeNode;
-                if (ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal))
-                    this.module("import", n.argument.literal, true);
+            case SK.ImportType:
+                // A type; `importTypes` records it.
                 return;
-            }
             case SK.ModuleDeclaration: {
                 // `declare module "x" { … }` describes another module; it refers to nothing here.
                 if (ts.isStringLiteral((node as ts.ModuleDeclaration).name)) return;

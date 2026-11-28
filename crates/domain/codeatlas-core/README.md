@@ -12,8 +12,9 @@ The language-neutral analysis model: what a repository, file, symbol, relationsh
 - Entities and value objects: `RepositoryId`, `SourceFile`, `SourceSpan`, `Symbol`, `Relationship`, `Snapshot`, `Evidence`, `Diagnostic`
 - Stable symbol identity rules
 - Semantic facts and their linking to symbol ids (`semantic`, ENG-04): an analyser reports places; `link` turns them into relationships
-- Evidence classification and precedence (structural, semantic, inferred, unresolved)
-- Language-neutral dependency-resolution rules
+- Evidence and its precedence (`evidence`, ENG-05): `Evidence` (semantic, syntactic or inferred, and the analyser), and `combine`, which decides each file's relationships from the semantic resolver and the parser's module sites (ADR-0016)
+- Language-neutral module resolution (`resolution`, ENG-05): where a specifier leads without the project's configuration, for files no semantic resolver analysed
+- Bounded ids (`bounded_id`): every graph id fits the contract's 512 characters
 - Domain error types
 
 See [ADR-0010](../../../docs/adr/0010-engine-clean-architecture-layering.md) and the [dependency matrix](../../README.md).

@@ -30,14 +30,14 @@ See [`crates/README.md`](crates/README.md) for the crate dependency matrix and h
 
 ## Build and checks
 
-Toolchains are pinned in `rust-toolchain.toml` and `.node-version`. The semantic tests (ENG-04) run the TypeScript analyzer, a Node program: run `npm ci` in `packages/typescript-analyzer` once, and have Node on `PATH` (or set `CODEATLAS_NODE`). Without them those tests skip on your machine; CI always runs them ([ADR-0015](docs/adr/0015-typescript-semantic-analysis.md)).
+Toolchains are pinned in `rust-toolchain.toml` and `.node-version`. The semantic and graph tests (ENG-04, ENG-05) run the TypeScript analyzer, a Node program: run `npm ci` in `packages/typescript-analyzer` once, and have Node on `PATH` (or set `CODEATLAS_NODE`). Without them those tests skip on your machine; CI always runs them ([ADR-0015](docs/adr/0015-typescript-semantic-analysis.md)).
 
 ```sh
 (cd packages/typescript-analyzer && npm ci)
 cargo build --workspace
 cargo test --workspace                        # includes the architecture boundary check
 cargo test -p codeatlas-architecture-tests    # boundary check only (tests/architecture)
-cargo test -p codeatlas-fixture-tests         # FND-04 fixtures and port scenarios; ENG-01..04 end to end against the golden files
+cargo test -p codeatlas-fixture-tests         # FND-04 fixtures and port scenarios; ENG-01..05 end to end against the golden files
 cargo test --release -p codeatlas-fixture-tests --test benchmark -- --ignored --nocapture   # ADR-0014 benchmark (1M generated lines)
 cargo clippy --workspace --all-targets -- -D warnings
 cd packages/typescript-analyzer && npm ci && npm run typecheck && npm run check:fixtures && npm run check:parser-cases && npm run check:symbol-cases

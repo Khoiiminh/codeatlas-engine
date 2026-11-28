@@ -29,9 +29,12 @@ use codeatlas_application::{
     Phase, RunContext, SemanticError, SemanticFailure, SemanticFailureReason, SemanticOutput,
     SemanticResolver,
 };
-use codeatlas_core::{RepoPath, SourceFile};
+use codeatlas_core::{AnalyzerName, RepoPath, SourceFile};
 
 pub use wire::PROTOCOL_VERSION;
+
+/// The analyser name on the resolver's evidence (ENG-05).
+pub const ANALYZER: &str = "typescript";
 
 /// How long the analyzer may go without a message before it is considered stuck. Building a
 /// program for a very large project is one long step without output, so this is generous.
@@ -100,6 +103,10 @@ impl TypeScriptResolver {
 }
 
 impl SemanticResolver for TypeScriptResolver {
+    fn analyzer(&self) -> AnalyzerName {
+        AnalyzerName::new(ANALYZER).expect("a valid analyser name")
+    }
+
     fn resolve(
         &self,
         root: &Path,

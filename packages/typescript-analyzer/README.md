@@ -38,5 +38,5 @@ The Rust tests that run it (`cargo test -p codeatlas-semantic-typescript`, `carg
 
 - It never executes repository code or installs dependencies, and it writes only protocol messages to stdout; text for people goes to stderr.
 - A file belongs to the nearest configuration above it that includes it, following solution references. Files no configuration includes form one inferred project. Project references are not passed to the compiler, so imports resolve to sources.
-- What counts as a call, a reference, a heritage edge and an unresolved reference is listed in `src/analysis/references.ts` and in [`tests/fixtures/README.md`](../../tests/fixtures/README.md). Change them together with the golden files.
+- What counts as a call, a reference, a heritage edge and an unresolved reference is listed in `src/analysis/references.ts` and in [`tests/fixtures/README.md`](../../tests/fixtures/README.md). Change them together with the golden files. The module sites must also match the Tree-sitter parser's, site by site (`tests/fixtures/tests/module_sites.rs`, ENG-05), so a change to the module rules changes `crates/adapters/codeatlas-parser-treesitter/src/modules.rs` too.
 - Changing a message changes `PROTOCOL_VERSION` here and in `crates/adapters/codeatlas-semantic-typescript/src/wire.rs`.
