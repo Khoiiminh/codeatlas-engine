@@ -8,105 +8,29 @@
 //! The analyzer needs Node and `npm ci` in `packages/typescript-analyzer`. Without them the
 //! test skips on a developer's machine and fails in CI (ADR-0014 decision 7).
 
+mod golden_support;
 mod semantic_support;
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 use codeatlas_core::{Endpoint, RelationTarget, Relationship};
+use golden_support::{fixtures, golden_keys, resolved_key, span_on_line, unresolved_key};
 use semantic_support::{analyse, analyzer};
-use serde_json::Value;
-
-const NOT_FIXTURES: &[&str] = &["src", "tests", "target"];
-
-fn fixtures() -> Vec<(String, Value, PathBuf)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut found: Vec<(String, Value, PathBuf)> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap())
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !NOT_FIXTURES.contains(&n.as_str()))
-        .map(|name| {
-            let expected: Value = serde_json::from_str(
-                &fs::read_to_string(dir.join(&name).join("expected.json")).unwrap(),
-            )
-            .unwrap();
-            let root = dir.join(&name).join(expected["root"].as_str().unwrap());
-            (name, expected, root)
-        })
-        .collect();
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    assert!(!found.is_empty(), "no fixtures");
-    found
-}
 
 /// A relationship in the golden file's terms: one line of `edges` or of `unresolved`.
 fn key(r: &Relationship) -> String {
     let line = r.location.range.start().line + 1;
-    let path = &r.location.path;
+    let path = r.location.path.as_str();
+    let kind = r.kind.as_str();
+    let from = r.from.id();
     match &r.target {
-        RelationTarget::Resolved(to) => format!(
-            "{} {} -> {} at {path}:{line}{}",
-            r.kind,
-            r.from.id(),
-            to.id(),
-            if r.type_only { " (type only)" } else { "" }
-        ),
-        RelationTarget::Unresolved { specifier, reason } => format!(
-            "{} {} -> ? {specifier} ({reason}) at {path}:{line}",
-            r.kind,
-            r.from.id()
-        ),
+        RelationTarget::Resolved(to) => {
+            resolved_key(kind, &from, &to.id(), path, line, r.type_only)
+        }
+        RelationTarget::Unresolved { specifier, reason } => {
+            unresolved_key(kind, &from, specifier, reason.as_str(), path, line)
+        }
     }
-}
-
-fn golden_keys(expected: &Value) -> Vec<(String, String)> {
-    let mut keys = Vec::new();
-    for e in expected["edges"].as_array().unwrap() {
-        let type_only = e.get("typeOnly").is_some_and(|t| t == true);
-        keys.push((
-            format!(
-                "{} {} -> {} at {}:{}{}",
-                e["kind"].as_str().unwrap(),
-                e["from"].as_str().unwrap(),
-                e["to"].as_str().unwrap(),
-                e["path"].as_str().unwrap(),
-                e["line"],
-                if type_only { " (type only)" } else { "" }
-            ),
-            e["text"].as_str().unwrap().to_string(),
-        ));
-    }
-    for u in expected["unresolved"].as_array().unwrap() {
-        keys.push((
-            format!(
-                "{} {} -> ? {} ({}) at {}:{}",
-                u["kind"].as_str().unwrap(),
-                u["from"].as_str().unwrap(),
-                u["specifier"].as_str().unwrap(),
-                u["reason"].as_str().unwrap(),
-                u["path"].as_str().unwrap(),
-                u["line"]
-            ),
-            u["text"].as_str().unwrap().to_string(),
-        ));
-    }
-    keys
-}
-
-/// The UTF-16 span of `text` on the given zero-based line of a fixture file, if it is there.
-fn span_on_line(root: &Path, path: &str, line: u32, text: &str) -> Option<(u32, u32)> {
-    let source = fs::read_to_string(root.join(path)).unwrap();
-    let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
-    let line_text = source
-        .split("\r\n")
-        .flat_map(|l| l.split(['\n', '\r']))
-        .nth(line as usize)?;
-    let at = line_text.find(text)?;
-    let start = line_text[..at].encode_utf16().count() as u32;
-    Some((start, start + text.encode_utf16().count() as u32))
 }
 
 #[test]

@@ -9,11 +9,36 @@
 //! Symbols are extracted from the same tree, including the parts the parser recovered from a
 //! broken file. Declarations inside a region the parser could not place (an *unexpected*
 //! region) are not extracted, so a file with syntax problems may lack symbols near them.
+//!
+//! The parser also records every module the file names ([`ModuleSite`], ENG-05): the syntactic
+//! evidence for imports and re-exports, which `crate::evidence` combines with what a semantic
+//! resolver found.
 
 use crate::diagnostic::{Diagnostic, DiagnosticCode, Severity};
+use crate::semantic::ModuleReferenceKind;
 use crate::source::{Language, RepoPath};
 use crate::symbol::{Symbol, SymbolLimit, SymbolsTruncated};
-use crate::text::{Range, SourceLocation};
+use crate::text::{Position, Range, SourceLocation};
+
+/// A module the file names, as the syntax shows it: the specifier and where it is, not where
+/// it leads. The sites are the ones the TypeScript analyzer reports (ADR-0015): `import` and
+/// `export … from` statements, `import x = require(…)`, `require(…)` with one argument,
+/// `import(…)`, and `import(…)` in a type (`type_only`). `declare module "x" { … }` describes
+/// another module, so nothing inside it is a site.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModuleSite {
+    /// The specifier, or for a computed one the expression, in the file: quotes included.
+    pub range: Range,
+    pub kind: ModuleReferenceKind,
+    /// The specifier's value, escapes decoded and without quotes; for a computed specifier,
+    /// the expression's source text.
+    pub specifier: String,
+    /// The specifier is computed at run time (`import(name)`, a template with substitutions).
+    pub computed: bool,
+    /// `import type`, `export type … from`, `import type x = require(…)` and `import(…)` in a
+    /// type: erased at run time.
+    pub type_only: bool,
+}
 
 /// What the parser had to do to recover.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -41,6 +66,8 @@ pub struct ParsedSource {
     problems_truncated: bool,
     symbols: Vec<Symbol>,
     symbols_truncated: Option<SymbolsTruncated>,
+    modules: Vec<ModuleSite>,
+    end: Option<Position>,
 }
 
 impl ParsedSource {
@@ -61,7 +88,37 @@ impl ParsedSource {
             problems_truncated,
             symbols: Vec::new(),
             symbols_truncated: None,
+            modules: Vec::new(),
+            end: None,
         }
+    }
+
+    /// Records where the text ends (after its last character), so the file's node can be
+    /// located as a whole.
+    pub fn with_end(mut self, end: Position) -> Self {
+        self.end = Some(end);
+        self
+    }
+
+    pub fn end(&self) -> Option<Position> {
+        self.end
+    }
+
+    /// Adds the modules the file names, in any order; they are kept sorted by position.
+    pub fn with_modules(mut self, mut modules: Vec<ModuleSite>) -> Self {
+        modules.sort();
+        modules.dedup();
+        self.modules = modules;
+        self
+    }
+
+    pub fn modules(&self) -> &[ModuleSite] {
+        &self.modules
+    }
+
+    /// The symbols and module sites, for building the graph without copying them.
+    pub fn into_parts(self) -> (Vec<Symbol>, Vec<ModuleSite>) {
+        (self.symbols, self.modules)
     }
 
     /// Adds the file's symbols, as [`crate::build_symbols`] returns them. `truncated` says
@@ -162,7 +219,6 @@ impl ParsedSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Position;
 
     fn at(line: u32, character: u32) -> Range {
         Range::empty(Position::new(line, character))

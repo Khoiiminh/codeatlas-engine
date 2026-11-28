@@ -1,9 +1,9 @@
 //! codeatlas-parser-treesitter: Adapter (driven): Tree-sitter LanguageParser (ENG-02, ENG-03).
 //!
 //! Parses TypeScript, TSX, JavaScript and JSX with the official Tree-sitter grammars, reports
-//! where the parser recovered from syntax errors, and extracts the symbols each file declares
-//! (see [`symbols`]). Tree-sitter types never leave this crate: the result is a
-//! `codeatlas_core::ParsedSource`.
+//! where the parser recovered from syntax errors, extracts the symbols each file declares
+//! (see [`symbols`]), and records every module the file names (`modules`, ENG-05). Tree-sitter
+//! types never leave this crate: the result is a `codeatlas_core::ParsedSource`.
 //!
 //! Grammar per language:
 //!
@@ -22,13 +22,18 @@ use codeatlas_application::{
     CancellationToken, LanguageParser, ParseError, ParseInput, ParseLimits,
 };
 use codeatlas_core::{
-    Language, LineIndex, ParsedSource, SyntaxProblem, SyntaxProblemKind, build_symbols,
+    AnalyzerName, Language, LineIndex, ParsedSource, SyntaxProblem, SyntaxProblemKind,
+    build_symbols,
 };
 use tree_sitter::{Node, ParseOptions, Parser, Tree};
 
+mod modules;
 pub mod symbols;
 
 const BOM: &str = "\u{feff}";
+
+/// The analyser name on the parser's evidence (ENG-05).
+pub const ANALYZER: &str = "tree-sitter";
 
 /// Tree-sitter addresses text with 32-bit byte offsets.
 const MAX_TEXT_BYTES: u64 = u32::MAX as u64;
@@ -96,6 +101,10 @@ impl TreeSitterParser {
 }
 
 impl LanguageParser for TreeSitterParser {
+    fn analyzer(&self) -> AnalyzerName {
+        AnalyzerName::new(ANALYZER).expect("a valid analyser name")
+    }
+
     fn parse(
         &self,
         input: &ParseInput<'_>,
@@ -118,9 +127,12 @@ impl LanguageParser for TreeSitterParser {
             limits.max_symbols,
         );
         let symbols = build_symbols(input.path, extracted.declared, &extracted.exported_names);
+        let modules = modules::sites(tree.root_node(), text, &index, input.language);
         Ok(
             ParsedSource::new(input.path.clone(), input.language, problems, truncated)
-                .with_symbols(symbols, extracted.truncated),
+                .with_symbols(symbols, extracted.truncated)
+                .with_modules(modules)
+                .with_end(index.position(text.len())),
         )
     }
 }

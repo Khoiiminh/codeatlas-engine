@@ -103,14 +103,7 @@ impl SymbolId {
     pub const MAX_CHARS: usize = 512;
 
     pub fn new(path: &RepoPath, qualified_name: &str) -> SymbolId {
-        let full = format!("symbol:{path}#{qualified_name}");
-        if full.chars().count() <= Self::MAX_CHARS {
-            return SymbolId(full);
-        }
-        let suffix = format!("~{:016x}", fnv1a_64(full.as_bytes()));
-        let mut id: String = full.chars().take(Self::MAX_CHARS - suffix.len()).collect();
-        id.push_str(&suffix);
-        SymbolId(id)
+        SymbolId(bounded_id(format!("symbol:{path}#{qualified_name}")))
     }
 
     pub fn as_str(&self) -> &str {
@@ -122,6 +115,23 @@ impl fmt::Display for SymbolId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// `full`, or when it is longer than the contract's id limit ([`SymbolId::MAX_CHARS`]), its
+/// first characters followed by `~` and a 64-bit FNV-1a hash of the whole of it in hex. Every
+/// graph id goes through this, so ids stay stable and distinct at any length.
+pub fn bounded_id(full: String) -> String {
+    // A string has at most as many characters as bytes, so short ids need no counting.
+    if full.len() <= SymbolId::MAX_CHARS || full.chars().count() <= SymbolId::MAX_CHARS {
+        return full;
+    }
+    let suffix = format!("~{:016x}", fnv1a_64(full.as_bytes()));
+    let mut id: String = full
+        .chars()
+        .take(SymbolId::MAX_CHARS - suffix.len())
+        .collect();
+    id.push_str(&suffix);
+    id
 }
 
 /// 64-bit FNV-1a: small, fixed, and the same on every platform and release.

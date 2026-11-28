@@ -8,6 +8,9 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::diagnostic::{Diagnostic, DiagnosticCode, Severity};
+use crate::text::{Position, Range, SourceLocation};
+
 /// A path relative to the repository root, always written with `/` separators.
 ///
 /// Invariants: not empty, no leading or trailing `/`, no `\`, no empty, `.` or `..` segments.
@@ -243,6 +246,42 @@ impl Inventory {
     pub fn skipped(&self) -> &[SkippedEntry] {
         &self.skipped
     }
+
+    /// One `CA0001` warning for each skipped entry that holds source the analysis cannot
+    /// see. Folders the ignore policy excludes are a choice, not a problem, so they have none.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.skipped
+            .iter()
+            .filter_map(|entry| {
+                let reason = match &entry.reason {
+                    SkipReason::IgnoredDirectory => return None,
+                    SkipReason::TooLarge {
+                        size_bytes,
+                        limit_bytes,
+                    } => {
+                        format!("it has {size_bytes} bytes, more than the {limit_bytes}-byte limit")
+                    }
+                    SkipReason::NotUtf8 => "it is not UTF-8 text".to_string(),
+                    SkipReason::Symlink => {
+                        "it is a symbolic link, and links are not followed".to_string()
+                    }
+                    SkipReason::NonUnicodePath => "its name is not valid Unicode".to_string(),
+                    SkipReason::Unreadable { message } => {
+                        format!("it could not be read: {message}")
+                    }
+                };
+                Some(Diagnostic {
+                    severity: Severity::Warning,
+                    code: DiagnosticCode::SOURCE_SKIPPED,
+                    message: format!("Left out of the analysis: {reason}."),
+                    location: Some(SourceLocation {
+                        path: entry.path.clone(),
+                        range: Range::empty(Position::new(0, 0)),
+                    }),
+                })
+            })
+            .collect()
+    }
 }
 
 /// Folder names that hold dependencies, build output, caches or VCS metadata in JavaScript and
@@ -441,5 +480,70 @@ mod tests {
         assert!(custom.ignores_dir(&p("legacy/vendor")));
         assert!(!custom.ignores_dir(&p("vendor")));
         assert!(!IgnorePolicy::none().ignores_dir(&p("node_modules")));
+    }
+
+    #[test]
+    fn unusable_source_files_become_ca0001_warnings_and_ignored_folders_do_not() {
+        let entry = |path: &str, reason| SkippedEntry {
+            path: p(path),
+            reason,
+        };
+        let inventory = Inventory::new(
+            vec![],
+            vec![
+                entry("node_modules", SkipReason::IgnoredDirectory),
+                entry(
+                    "big.js",
+                    SkipReason::TooLarge {
+                        size_bytes: 9,
+                        limit_bytes: 8,
+                    },
+                ),
+                entry("latin1.ts", SkipReason::NotUtf8),
+                entry("link.ts", SkipReason::Symlink),
+                entry(
+                    "locked.ts",
+                    SkipReason::Unreadable {
+                        message: "denied".into(),
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+        let found: Vec<(String, String, String)> = inventory
+            .diagnostics()
+            .into_iter()
+            .map(|d| {
+                (
+                    d.code.to_string(),
+                    d.location.unwrap().path.to_string(),
+                    d.message,
+                )
+            })
+            .collect();
+        let row = |path: &str, message: &str| {
+            ("CA0001".to_string(), path.to_string(), message.to_string())
+        };
+        assert_eq!(
+            found,
+            [
+                row(
+                    "big.js",
+                    "Left out of the analysis: it has 9 bytes, more than the 8-byte limit."
+                ),
+                row(
+                    "latin1.ts",
+                    "Left out of the analysis: it is not UTF-8 text."
+                ),
+                row(
+                    "link.ts",
+                    "Left out of the analysis: it is a symbolic link, and links are not followed."
+                ),
+                row(
+                    "locked.ts",
+                    "Left out of the analysis: it could not be read: denied."
+                ),
+            ]
+        );
     }
 }

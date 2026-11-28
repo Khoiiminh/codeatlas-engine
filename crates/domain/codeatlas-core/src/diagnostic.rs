@@ -6,11 +6,13 @@
 //!
 //! | Code | Severity | Meaning |
 //! |---|---|---|
+//! | `CA0001` | warning | A source file was found but left out of the analysis: too large, not UTF-8, a symbolic link, a name that is not Unicode, or unreadable (ENG-01; reported by ENG-05). |
 //! | `CA1001` | warning | The file parsed, but the parser had to recover from syntax errors. |
 //! | `CA1002` | warning | The file could not be parsed at all (unreadable, changed since the scan, unsupported, too large, timed out, or the parser failed). |
 //! | `CA1003` | warning | Not every symbol in the file was extracted, because it reached a limit (ENG-03). |
-//! | `CA2001` | warning | Semantic analysis did not run for the file, or for the whole run, so its imports, calls and references are not resolved (ENG-04). |
+//! | `CA2001` | warning | Semantic analysis did not run for the file, or for the whole run: its calls, references and heritage clauses are missing, and its import targets are only inferred from the specifiers (ENG-04, ENG-05). |
 //! | `CA2002` | warning | A TypeScript project configuration (`tsconfig.json`, `jsconfig.json`) has errors; the files it owns were analysed with what TypeScript could read of it (ENG-04). |
+//! | `CA3001` | warning | A relationship was left out of the graph because it contradicts it (for example a target that is not in the graph); this is an analyser defect, reported instead of hidden (ENG-05). |
 
 use std::fmt;
 
@@ -39,6 +41,8 @@ impl Severity {
 pub struct DiagnosticCode([u8; 6]);
 
 impl DiagnosticCode {
+    /// A source file the scanner found could not be used, so it is not analysed.
+    pub const SOURCE_SKIPPED: DiagnosticCode = DiagnosticCode(*b"CA0001");
     /// The file parsed, but with syntax errors the parser recovered from.
     pub const PARSE_INCOMPLETE: DiagnosticCode = DiagnosticCode(*b"CA1001");
     /// The file could not be parsed at all.
@@ -49,6 +53,8 @@ impl DiagnosticCode {
     pub const SEMANTICS_UNAVAILABLE: DiagnosticCode = DiagnosticCode(*b"CA2001");
     /// A project configuration file has errors.
     pub const PROJECT_CONFIG_PROBLEM: DiagnosticCode = DiagnosticCode(*b"CA2002");
+    /// A relationship contradicted the graph and was left out of it.
+    pub const RELATIONSHIP_DROPPED: DiagnosticCode = DiagnosticCode(*b"CA3001");
 
     pub fn new(code: &str) -> Option<Self> {
         let bytes: [u8; 6] = code.as_bytes().try_into().ok()?;

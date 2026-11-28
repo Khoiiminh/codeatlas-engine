@@ -123,10 +123,14 @@ ADR-0004 combines two analysis sources: Tree-sitter for structure (ENG-02, ENG-0
   - semantic pass 7.88 s on one process, analyzer peak 1.55 GB, 152,745 relationships (exactly 51 per file, as the benchmark asserts);
   - scan, parse and semantic pass 8.56 s, within the 30 s and 3 GB budget.
 - CI: the `rust`, `portability` and `benchmark` jobs install Node and the analyzer, so the semantic tests run on Linux, Windows and macOS. A test that cannot run the analyzer skips on a developer's machine and fails in CI (ADR-0014 decision 7).
+- 2026-11-28 (ENG-05, [ADR-0016](0016-unified-graph-and-evidence-precedence.md)):
+  - The walker stopped at the first type node, so an `import("x")` type nested inside another type (`Promise<import("x").T>`, `implements E<import("x").T>`, a type argument of `new`) was not reported; the fixtures had only top-level ones. ENG-05's comparison with the parser's module sites found it. The walker now records every import type in a pass of its own (`FileWalker.importTypes`), and `codeatlas-fixture-tests` (`tests/module_sites.rs`) requires the parser and the analyzer to agree on every module site of the parser's cases.
+  - `SemanticResolver::analyzer` names the resolver on its evidence (`typescript`), and `SemanticReport::resolved` lists the files whose relationships semantic evidence decides.
+  - The `CA2001` messages now say what the graph has instead: calls, references and heritage clauses are missing, and import targets are only inferred from the specifiers.
 - RT-03: a server mode (protocol version 2) with incremental programs.
 - DIST-01: how the analyzer and Node ship with the engine.
 
 ## Related records
 
-- [ADR-0004](0004-hybrid-analysis-engine.md) (hybrid analysis), [ADR-0005](0005-inter-process-communication.md) (stdio processes), [ADR-0010](0010-engine-clean-architecture-layering.md) (layers, rule 6), [ADR-0014](0014-engine-run-model-and-quality-targets.md) (run model and budgets)
+- [ADR-0004](0004-hybrid-analysis-engine.md) (hybrid analysis), [ADR-0005](0005-inter-process-communication.md) (stdio processes), [ADR-0010](0010-engine-clean-architecture-layering.md) (layers, rule 6), [ADR-0014](0014-engine-run-model-and-quality-targets.md) (run model and budgets), [ADR-0016](0016-unified-graph-and-evidence-precedence.md) (the graph built from these relationships)
 - Traceable Implementation Plan v1.2: ENG-04, ENG-05, RT-03, DIST-01

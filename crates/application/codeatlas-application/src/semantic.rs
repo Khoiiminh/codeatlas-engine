@@ -9,7 +9,8 @@
 //! - every inventory file ends up in exactly one place: linked into relationships, or failed
 //!   with a reason. A file the resolver forgot is a failure too;
 //! - one bad file, or an analyser that cannot start, never stops the run: the report says
-//!   what is missing, as `CA2001` diagnostics, and ENG-05 falls back to syntactic evidence.
+//!   what is missing, as `CA2001` diagnostics, and ENG-05 falls back to syntactic evidence for
+//!   those files (`codeatlas_core::combine`).
 //!
 //! The facts are linked into relationships with the symbols of the parse report
 //! (`codeatlas_core::link`), so ids come from ENG-03 whichever analyser found a relationship.
@@ -19,8 +20,8 @@ use std::fmt;
 use std::path::Path;
 
 use codeatlas_core::{
-    ContentHash, Diagnostic, DiagnosticCode, Inventory, Position, Range, Relationship, RepoPath,
-    SemanticFacts, Severity, SourceFile, SourceLocation, SymbolTable, link,
+    AnalyzerName, ContentHash, Diagnostic, DiagnosticCode, Inventory, Position, Range,
+    Relationship, RepoPath, SemanticFacts, Severity, SourceFile, SourceLocation, SymbolTable, link,
 };
 
 use crate::parse::ParseReport;
@@ -119,6 +120,9 @@ impl std::error::Error for SemanticError {}
 /// - never execute repository code or install dependencies (ADR-0004);
 /// - be usable from several threads at once (`Send + Sync`).
 pub trait SemanticResolver: Send + Sync {
+    /// The name recorded as the analyser of the resolver's evidence (`typescript`).
+    fn analyzer(&self) -> AnalyzerName;
+
     fn resolve(
         &self,
         root: &Path,
@@ -132,6 +136,10 @@ pub trait SemanticResolver: Send + Sync {
 pub struct SemanticReport {
     /// In path order, then by position within each file.
     pub relationships: Vec<Relationship>,
+    /// The files whose results were linked, in path order: semantic evidence decides their
+    /// relationships (ENG-05). Every other inventory file is in `failed`, or all of them when
+    /// the analyser was `unavailable`.
+    pub resolved: Vec<RepoPath>,
     /// In path order.
     pub failed: Vec<SemanticFailure>,
     pub problems: Vec<ProjectProblem>,
@@ -150,7 +158,7 @@ impl SemanticReport {
                 severity: Severity::Warning,
                 code: DiagnosticCode::SEMANTICS_UNAVAILABLE,
                 message: format!(
-                    "Semantic analysis is not available ({message}), so imports, calls and references are not resolved."
+                    "Semantic analysis is not available ({message}): calls, references and heritage clauses are missing, and import targets are only inferred from the specifiers."
                 ),
                 location: None,
             });
@@ -160,7 +168,7 @@ impl SemanticReport {
                 severity: Severity::Warning,
                 code: DiagnosticCode::SEMANTICS_UNAVAILABLE,
                 message: format!(
-                    "Imports, calls and references of this file are not resolved: {}.",
+                    "Semantic analysis failed for this file ({}): its calls, references and heritage clauses are missing, and its import targets are only inferred from the specifiers.",
                     failure.reason
                 ),
                 location: Some(SourceLocation {
@@ -254,12 +262,14 @@ impl<'a> ResolveSemantics<'a> {
         }
 
         let symbols = SymbolTable::new(parsed.parsed.iter().flat_map(|p| p.symbols()));
+        let analyzer = self.resolver.analyzer();
         let relationships = resolved
             .iter()
-            .flat_map(|(path, facts)| link(path, facts, &symbols))
+            .flat_map(|(path, facts)| link(path, facts, &symbols, &analyzer))
             .collect();
         Ok(SemanticReport {
             relationships,
+            resolved: resolved.into_keys().collect(),
             failed: failed
                 .into_iter()
                 .map(|(path, reason)| SemanticFailure { path, reason })
@@ -371,6 +381,10 @@ mod tests {
     }
 
     impl SemanticResolver for Fake {
+        fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+            codeatlas_core::AnalyzerName::new("fake-resolver").unwrap()
+        }
+
         fn resolve(
             &self,
             _root: &Path,
@@ -572,6 +586,10 @@ mod tests {
         // Cancelled while the resolver ran, even if the resolver returned a result.
         struct CancelsDuringResolve<'f>(&'f CancelFlag);
         impl SemanticResolver for CancelsDuringResolve<'_> {
+            fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+                codeatlas_core::AnalyzerName::new("fake-resolver").unwrap()
+            }
+
             fn resolve(
                 &self,
                 _: &Path,

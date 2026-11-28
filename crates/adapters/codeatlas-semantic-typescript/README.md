@@ -2,7 +2,7 @@
 
 **Layer:** Adapter (driven)
 
-Implements `SemanticResolver` by running the Node program in `packages/typescript-analyzer` (TypeScript Compiler API), once per call ([ADR-0015](../../../docs/adr/0015-typescript-semantic-analysis.md)).
+Implements `SemanticResolver` (analyser name `typescript`) by running the Node program in `packages/typescript-analyzer` (TypeScript Compiler API), once per call ([ADR-0015](../../../docs/adr/0015-typescript-semantic-analysis.md)).
 
 **May depend on:** `codeatlas-application`, `codeatlas-core`, `serde` and `serde_json` (the analyzer protocol), process crates.
 

@@ -38,6 +38,8 @@ pub enum Phase {
     Parse,
     /// Resolving imports, calls and references with a compiler (ENG-04).
     Resolve,
+    /// Combining the evidence of each file and building the graph (ENG-05).
+    Graph,
 }
 
 impl Phase {
@@ -46,6 +48,7 @@ impl Phase {
             Phase::Scan => "scan",
             Phase::Parse => "parse",
             Phase::Resolve => "resolve",
+            Phase::Graph => "graph",
         }
     }
 }

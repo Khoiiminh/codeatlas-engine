@@ -3,6 +3,8 @@
 //! Allowed workspace dependencies are listed in crates/README.md (ADR-0010).
 
 pub mod diagnostic;
+pub mod evidence;
+pub mod resolution;
 pub mod semantic;
 pub mod source;
 pub mod symbol;
@@ -10,6 +12,11 @@ pub mod syntax;
 pub mod text;
 
 pub use diagnostic::{Diagnostic, DiagnosticCode, Severity};
+pub use evidence::{
+    AnalyzerName, Combined, Evidence, EvidenceKind, InvalidAnalyzerName, combine,
+    normalize_evidence,
+};
+pub use resolution::{SourcePaths, infer_module_target, is_package_name};
 pub use semantic::{
     DeclarationSite, Endpoint, ModuleReference, ModuleReferenceKind, ModuleTarget, ReferenceKind,
     ReferenceTarget, RelationKind, RelationTarget, Relationship, SemanticFacts, SymbolReference,
@@ -21,7 +28,7 @@ pub use source::{
 };
 pub use symbol::{
     Declaration, DeclaredSymbol, Symbol, SymbolId, SymbolKind, SymbolLimit, SymbolsTruncated,
-    build_symbols,
+    bounded_id, build_symbols,
 };
-pub use syntax::{ParsedSource, SyntaxProblem, SyntaxProblemKind};
+pub use syntax::{ModuleSite, ParsedSource, SyntaxProblem, SyntaxProblemKind};
 pub use text::{LineIndex, Position, Range, ReversedRange, SourceLocation};

@@ -19,8 +19,8 @@ use std::thread;
 use std::time::Duration;
 
 use codeatlas_core::{
-    Diagnostic, DiagnosticCode, Inventory, Language, ParsedSource, Position, Range, RepoPath,
-    Severity, SourceFile, SourceLocation,
+    AnalyzerName, Diagnostic, DiagnosticCode, Inventory, Language, ParsedSource, Position, Range,
+    RepoPath, Severity, SourceFile, SourceLocation,
 };
 
 use crate::run::{CancellationToken, Cancelled, Phase, RunContext};
@@ -114,12 +114,17 @@ impl std::error::Error for ParseError {}
 ///   identity rules are the same for every parser, with positions in the same units;
 /// - stop extracting symbols after `limits.max_symbols` declarations, or at a nesting depth
 ///   they document, and say where with `symbols_truncated`;
+/// - list the modules the file names (`codeatlas_core::ModuleSite`, ENG-05), with the same
+///   sites as the semantic resolver for the language, so the two can corroborate each other;
 /// - give up with `ParseError::TimedOut` once `limits.timeout` has passed;
 /// - stop soon after `cancel` is set, also in the middle of a file, with `ParseError::Cancelled`;
 /// - be deterministic: the same input and limits give the same result, apart from timeouts and
 ///   cancellation;
 /// - be usable from several threads at once (`Send + Sync`).
 pub trait LanguageParser: Send + Sync {
+    /// The name recorded as the analyser of the parser's evidence (`tree-sitter`).
+    fn analyzer(&self) -> AnalyzerName;
+
     fn parse(
         &self,
         input: &ParseInput<'_>,
@@ -391,6 +396,10 @@ mod tests {
     struct Fake;
 
     impl LanguageParser for Fake {
+        fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+            codeatlas_core::AnalyzerName::new("fake-parser").unwrap()
+        }
+
         fn parse(
             &self,
             input: &ParseInput<'_>,
@@ -571,6 +580,10 @@ mod tests {
     fn a_result_for_another_file_is_rejected() {
         struct Wrong;
         impl LanguageParser for Wrong {
+            fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+                codeatlas_core::AnalyzerName::new("fake-parser").unwrap()
+            }
+
             fn parse(
                 &self,
                 input: &ParseInput<'_>,
@@ -705,6 +718,10 @@ mod tests {
         #[derive(Default)]
         struct Threads(Mutex<std::collections::HashSet<thread::ThreadId>>);
         impl LanguageParser for Threads {
+            fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+                codeatlas_core::AnalyzerName::new("fake-parser").unwrap()
+            }
+
             fn parse(
                 &self,
                 input: &ParseInput<'_>,
@@ -745,6 +762,10 @@ mod tests {
         #[derive(Default)]
         struct Oblivious(AtomicUsize);
         impl LanguageParser for Oblivious {
+            fn analyzer(&self) -> codeatlas_core::AnalyzerName {
+                codeatlas_core::AnalyzerName::new("fake-parser").unwrap()
+            }
+
             fn parse(
                 &self,
                 input: &ParseInput<'_>,

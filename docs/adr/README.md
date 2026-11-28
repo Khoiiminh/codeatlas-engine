@@ -23,6 +23,7 @@ ADR numbers are global across the three CodeAtlas repositories. Each ADR has one
 | ADR-0013 | [Branch promotion and ownership of repository rules](0013-branch-promotion-and-rule-ownership.md) | cross-repository | Accepted | this repository |
 | ADR-0014 | [Engine run model (cancellation, progress, threads) and quality targets](0014-engine-run-model-and-quality-targets.md) | engine | Accepted | this repository |
 | ADR-0015 | [TypeScript semantic analysis: facts, analyzer process and project model](0015-typescript-semantic-analysis.md) | engine | Accepted | this repository |
+| ADR-0016 | [The unified graph: evidence precedence, edge identity and the syntactic fallback](0016-unified-graph-and-evidence-precedence.md) | engine | Accepted | this repository |
 
 ## Writing and changing ADRs
 
