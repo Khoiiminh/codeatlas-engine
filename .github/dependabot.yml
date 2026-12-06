@@ -1,0 +1,25 @@
+# Keeps the pinned commits of the GitHub Actions up to date (ADR-0017). Updates come once a month
+# as a pull request into `development`. Releases less than a week old are skipped, so a hijacked
+# release has time to be noticed. Nothing merges automatically. Other dependencies are updated by
+# hand, in reviewed pull requests.
+#
+# - Each update changes `.github/`, so a person must review it. GitHub only lets a run that
+#   Dependabot starts read, so the first `critical-review` run fails: it cannot open the review
+#   thread. Edit the pull request's title to start a run as yourself. Do that again if Dependabot
+#   updates the branch.
+# - A security update, if those are switched on, ignores the waiting time and `target-branch`: it
+#   opens at once, against `main`. Change its base branch to `development`.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: development
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

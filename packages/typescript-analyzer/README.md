@@ -32,7 +32,7 @@ echo '{"protocol":1,"root":"/path/to/repo","files":["src/a.ts"]}' | node src/mai
 
 The output is one JSON message per line on stdout: `hello`, then `project`, `problem`, `file` and `failed` messages, then `done` (or `fatal`). Positions are zero-based, with characters in UTF-16 code units. A declaration is given by its file and the start of its name; the engine finds the symbol there.
 
-The Rust tests that run it (`cargo test -p codeatlas-semantic-typescript`, `cargo test -p codeatlas-fixture-tests`) need `npm ci` here first. They find Node on `PATH`, or in `CODEATLAS_NODE`. Without either they skip on a developer's machine and fail in CI.
+The Rust tests that run it (`cargo test -p codeatlas-semantic-typescript`, `cargo test -p codeatlas-fixture-tests`) need `npm ci` here first. They find Node on `PATH`, or in `CODEATLAS_NODE`. Without either they fail. `CODEATLAS_SKIP_NODE_TESTS=1` skips them, except in CI.
 
 ## Rules
 

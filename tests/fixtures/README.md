@@ -17,12 +17,12 @@ The fixture is **synthetic**. It copies no code from the real SynchroStream repo
 | Check | Where | Catches |
 |---|---|---|
 | Every entry points at real source text; the file inventory is exact; the fixture set as a whole covers the FND-04 exit criteria; every fixture folder has `expected.json` | `cargo test -p codeatlas-fixture-tests` (`tests/source_fixtures.rs`, CI job `rust`) | Wrong line, missing or extra file, a covered case removed |
-| The pinned TypeScript compiler agrees: inventory, exact diagnostics, import resolution, the declaration every call, reference and heritage edge reaches, the enclosing symbol, and the exact symbol list with kinds, lines, parents and export flags (by the ENG-03 rules in `scripts/symbol-rules.ts`) | `npm run check:fixtures` in `packages/typescript-analyzer` (CI job `typescript-analyzer`) | Wrong call target, wrong caller, missing or extra symbol, wrong symbol kind, parent or export flag |
+| The pinned TypeScript compiler agrees: inventory, exact diagnostics, import resolution, the declaration every call, reference and heritage edge reaches, the enclosing symbol, the exact symbol list with kinds, lines, parents and export flags (by the ENG-03 rules in `scripts/symbol-rules.ts`), and the complete lists of edges, external modules and unresolved references, with type-only flags and reasons (by `scripts/relationship-rules.ts`, which shares no code with the analyzer, ADR-0017) | `npm run check:fixtures` in `packages/typescript-analyzer` (CI job `typescript-analyzer`) | Wrong call target, wrong caller, missing or extra symbol or relationship, wrong symbol kind, parent, export flag, type-only flag or reason |
 | The engine reproduces the golden lists: the scanner the inventory (ENG-01), the parser every file without syntax errors (ENG-02), the Tree-sitter extractor the symbol list exactly (ENG-03), and the TypeScript analyzer every edge and unresolved reference, with ids, positions inside `text`, specifiers and reasons (ENG-04) | `cargo test -p codeatlas-fixture-tests` (`tests/parse_sources.rs`, `tests/symbols.rs`, `tests/semantics.rs`; the last needs Node and `npm ci` in `packages/typescript-analyzer`) | An analyser that drifts from the golden file |
-| The whole analysis (`AnalyzeRepository`) turns each fixture into exactly its golden graph: nodes with kinds and export flags, `contains` from the symbol parents, every other edge site by site, the evidence the precedence rules give each site, no diagnostics, the same graph on 1 and 4 threads, and valid contract nodes and edges (ENG-05). Without the compiler, the fallback keeps every module site and differs from the compiler only where its test says | `tests/graph.rs`, `tests/fallback.rs` (Node needed for the first) | A graph that loses, adds or mislabels an edge; evidence by the wrong rule; a contract violation |
+| The whole analysis (`AnalyzeRepository`) turns each fixture into exactly its golden graph: nodes with kinds and export flags, `contains` from the symbol parents, every other edge site by site, the evidence the precedence rules give each site, no diagnostics, the same graph on 1 and 4 threads, and contract nodes and edges that are valid and say what the golden file says (ENG-05, ADR-0017). Without the compiler, the fallback keeps every module site and differs from the compiler only where its test says | `tests/graph.rs`, `tests/fallback.rs` (Node needed for the first) | A graph that loses, adds or mislabels an edge; evidence by the wrong rule; a contract violation |
 | The parser and the TypeScript analyzer report the same module sites on the parser's module cases (ENG-05) | `tests/module_sites.rs` (Node needed) | The two module-site rule sets drifting apart |
 
-Both checks fail on planted mistakes; they were tried when FND-04 was written (§5.1 of the Traceable Implementation Plan).
+Both checks fail on planted mistakes; they were tried when FND-04 was written (§5.1 of the Traceable Implementation Plan). For ADR-0017, every entry of the golden files was changed, one at a time, and another model worked out both golden files from the sources and the conventions alone. When a golden file changes, repeat that second check.
 
 ## Conventions in `expected.json`
 
@@ -52,10 +52,20 @@ Constructs these fixtures do not contain (namespaces, overloads and other merged
 - Decorators belong to the declaration they decorate, so a reference inside `@Inject(TOKEN)` on a constructor parameter property comes from that property.
 
 **Unresolved** (exhaustive), with the contract's `UnresolvedReason`:
-- `not_found`: a missing module (a relative path, a `paths` alias or another specifier that cannot be a package name), an undeclared global, or a call through an import whose module is missing. A name imported from a package or a JSON module is not reported: it is not a project symbol;
+- `not_found`: a missing module (a relative path, a `paths` alias or another specifier that cannot be a package name; a `file:` specifier is never looked up, so it is always `not_found`), an undeclared global, a name that the imported file does not export, or a call through an import whose module is missing. Two kinds of name are not project symbols, so they are not reported: one imported from a package or a JSON module, and one that exists although nothing declares it, such as a property of a mapped type;
 - `ambiguous`: a name exported by two `export *` sources (TypeScript reports TS2308 and silently picks one);
 - `dynamic`: an import or `require` whose specifier is computed at run time; `specifier` is the expression text;
 - `unsupported`: an import of a module that exists but is not scanned source (here, a JSON module; also CSS, a declaration file without a scanned source, or a file the inventory excludes).
+
+**Details.** An independent reader had to guess these (ADR-0017), so they are written down here:
+- The line of a decorated declaration is the line of its name, not of its decorator.
+- `text` is any part of the line that contains the name or the specifier.
+- `specifier` is the module specifier for imports and re-exports. For an unresolved call or reference, it is the name as it is written (`recordDrift`, `lib.start`), never the module it was imported from.
+- Imports and re-exports always come from the file, also inside a function (`import()`, `require`). Everything else comes from the innermost enclosing symbol, so from `logger` in `const logger = createLogger()`.
+- A call through a variable that holds a function (`route()`) is a call to that variable.
+- A value in an object literal (`{ join: handleJoin }`) is a reference. A call through such a member is not recorded, except through a shorthand member (`{ join }`).
+- An ambiguous name is reported where it is used, not where it is imported or re-exported. Both `export *` edges are kept.
+- `import { type A }` is not `typeOnly`. Only `import type` and `export type` as a whole are, and a type `import("…")`.
 
 **TypeScript diagnostics.** Exactly the diagnostics TypeScript 6.0.3 reports for the fixture's TypeScript projects (by default `<root>/tsconfig.json`; see `typescriptProjects` below); each corresponds to a deliberate unresolved reference.
 

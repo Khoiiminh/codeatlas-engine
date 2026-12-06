@@ -25,7 +25,7 @@ crates/
 | `adapters/codeatlas-scanner-fs`, `-parser-treesitter`, `-semantic-typescript`, `-storage-sqlite` | ✔ | | | ✔ | | |
 | `entrypoints/codeatlas-cli` | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
-External crates forbidden in `domain/*` and `application/*`: `rusqlite`, `tree-sitter*`, `serde_json`, `tokio` (or any async runtime), process/IPC crates.
+External crates forbidden in `domain/*` and `application/*`: `rusqlite`, `tree-sitter*`, `serde_json`, `tokio` (or any async runtime), process/IPC crates. Their source may use only the parts of `std` listed in `STD_IN_INNER_LAYERS` (`tests/architecture/src/lib.rs`), so no files, processes, network, environment or console ([ADR-0017](../docs/adr/0017-independent-verification-and-critical-review.md)).
 
 ## Extending
 

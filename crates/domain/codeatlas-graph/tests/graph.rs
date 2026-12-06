@@ -251,6 +251,33 @@ fn files_symbols_and_relationships_become_one_graph() {
 }
 
 #[test]
+fn a_contains_site_is_the_whole_declaration() {
+    let graph = build(&["a.ts", "b.ts"], symbols(), vec![]).graph;
+    let sites: Vec<(String, Range)> = graph
+        .edges()
+        .iter()
+        .filter(|e| e.kind() == RelationKind::Contains)
+        .flat_map(|e| {
+            let EdgeTarget::Node(target) = e.target() else {
+                panic!("{} is unresolved", e.id());
+            };
+            e.sites()
+                .iter()
+                .map(|s| (target.to_string(), s.location.range))
+        })
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("symbol:a.ts#Room".into(), range(2, 0, 9, 1)),
+            ("symbol:a.ts#start".into(), range(11, 0, 13, 1)),
+            ("symbol:b.ts#helper".into(), range(0, 0, 2, 1)),
+            ("symbol:a.ts#Room.open".into(), range(3, 0, 5, 1)),
+        ]
+    );
+}
+
+#[test]
 fn the_graph_does_not_depend_on_the_order_things_are_added_in() {
     let one = build(&["a.ts", "b.ts"], symbols(), relationships());
     let mut reversed_symbols = symbols();
@@ -469,6 +496,49 @@ fn start() -> NodeId {
 fn a_valid_graph_has_no_violations() {
     let (nodes, edges) = valid();
     assert_eq!(violated(nodes, edges), BTreeSet::new());
+}
+
+/// ADR-0016 decision 6: for each kind of edge, the only ends it may have. Every other pair, out
+/// of all of them, must be a violation.
+#[test]
+fn the_checker_allows_exactly_the_documented_ends() {
+    let code = ["file", "symbol"];
+    let symbol = ["symbol", "unresolved"];
+    let module = ["file", "external", "unresolved"];
+    for kind in RelationKind::ALL {
+        let (sources, targets): (&[&str], &[&str]) = match kind {
+            RelationKind::Contains => (&code, &["symbol"]),
+            RelationKind::Imports | RelationKind::Exports => (&["file"], &module),
+            RelationKind::Calls
+            | RelationKind::References
+            | RelationKind::Extends
+            | RelationKind::Implements => (&code, &symbol),
+        };
+        for source in ["file", "symbol", "external"] {
+            for target in ["file", "symbol", "external", "unresolved"] {
+                let id = |end: &str| match end {
+                    "file" => NodeId::file(&path("a.ts")),
+                    "symbol" => start(),
+                    _ => NodeId::external("react"),
+                };
+                let to = match target {
+                    "unresolved" => EdgeTarget::Unresolved {
+                        specifier: "x".into(),
+                        reason: UnresolvedReason::NotFound,
+                    },
+                    end => EdgeTarget::Node(id(end)),
+                };
+                let (nodes, mut edges) = valid();
+                edges.push(edge(kind, id(source), to, vec![site("a.ts", 7)]));
+                let allowed = sources.contains(&source) && targets.contains(&target);
+                assert_eq!(
+                    !violated(nodes, edges).contains(&Invariant::EndpointKinds),
+                    allowed,
+                    "{kind} from {source} to {target}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

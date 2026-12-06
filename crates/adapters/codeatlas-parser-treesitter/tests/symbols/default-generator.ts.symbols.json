@@ -1,0 +1,18 @@
+{
+  "symbols": [
+    {
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "0:7-0:14",
+          "range": "0:0-2:1"
+        }
+      ],
+      "exported": true,
+      "id": "symbol:default-generator.ts#default",
+      "kind": "function",
+      "name": "default"
+    }
+  ],
+  "truncated": null
+}

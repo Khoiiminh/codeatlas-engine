@@ -236,6 +236,45 @@ mod tests {
     }
 
     #[test]
+    fn a_file_node_is_located_as_the_whole_file() {
+        let file = |end| FileNode {
+            path: RepoPath::new("a.ts").unwrap(),
+            language: Language::TypeScript,
+            size_bytes: 10,
+            content_hash: ContentHash::from_bytes([1; 32]),
+            end,
+        };
+        let start = Position::new(0, 0);
+        let end = Position::new(12, 3);
+        let location = file(Some(end)).location();
+        assert_eq!(location.path.as_str(), "a.ts");
+        assert_eq!(location.range, Range::new(start, end).unwrap());
+        // When the end is unknown, only the start.
+        assert_eq!(file(None).location().range, Range::empty(start));
+    }
+
+    #[test]
+    fn sites_that_only_start_together_stay_apart() {
+        let start = Position::new(1, 0);
+        let site = |end, type_only| Site {
+            location: SourceLocation {
+                path: RepoPath::new("a.ts").unwrap(),
+                range: Range::new(start, Position::new(1, end)).unwrap(),
+            },
+            type_only,
+            evidence: vec![evidence(EvidenceKind::Semantic, "typescript")],
+        };
+        let sites = vec![site(5, false), site(9, false), site(9, true)];
+        let edge = Edge::new(
+            RelationKind::Imports,
+            NodeId::file(&RepoPath::new("a.ts").unwrap()),
+            EdgeTarget::Node(NodeId::external("react")),
+            sites.clone(),
+        );
+        assert_eq!(edge.sites(), sites);
+    }
+
+    #[test]
     fn sites_are_sorted_and_evidence_at_one_place_is_merged() {
         let edge = Edge::new(
             RelationKind::Imports,

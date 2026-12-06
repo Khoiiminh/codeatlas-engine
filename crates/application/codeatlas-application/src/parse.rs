@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_result_for_another_file_is_rejected() {
-        struct Wrong;
+        struct Wrong(&'static str, Language);
         impl LanguageParser for Wrong {
             fn analyzer(&self) -> codeatlas_core::AnalyzerName {
                 codeatlas_core::AnalyzerName::new("fake-parser").unwrap()
@@ -586,32 +586,33 @@ mod tests {
 
             fn parse(
                 &self,
-                input: &ParseInput<'_>,
+                _: &ParseInput<'_>,
                 _: &ParseLimits,
                 _: &dyn CancellationToken,
             ) -> Result<ParsedSource, ParseError> {
-                Ok(ParsedSource::new(
-                    p("other.ts"),
-                    input.language,
-                    vec![],
-                    false,
-                ))
+                Ok(ParsedSource::new(p(self.0), self.1, vec![], false))
             }
         }
         let texts = Texts(BTreeMap::from([("a.ts", Ok(""))]));
-        let report = ParseSources::new(&texts, &Wrong)
-            .execute(
-                Path::new("repo"),
-                &inventory(&["a.ts"]),
-                &ParseLimits::default(),
-                &RunContext::detached(),
-            )
-            .unwrap();
-        assert!(report.parsed.is_empty());
-        assert!(matches!(
-            report.failed[0].reason,
-            ParseFailureReason::Parser(ParseError::Failed(_))
-        ));
+        // Another path, and the right path in another language.
+        for wrong in [
+            Wrong("other.ts", Language::TypeScript),
+            Wrong("a.ts", Language::JavaScript),
+        ] {
+            let report = ParseSources::new(&texts, &wrong)
+                .execute(
+                    Path::new("repo"),
+                    &inventory(&["a.ts"]),
+                    &ParseLimits::default(),
+                    &RunContext::detached(),
+                )
+                .unwrap();
+            assert!(report.parsed.is_empty());
+            assert!(matches!(
+                report.failed[0].reason,
+                ParseFailureReason::Parser(ParseError::Failed(_))
+            ));
+        }
     }
 
     #[test]

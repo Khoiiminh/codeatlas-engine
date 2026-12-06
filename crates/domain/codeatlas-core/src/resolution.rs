@@ -267,6 +267,37 @@ mod tests {
     }
 
     #[test]
+    fn extensions_and_index_files_are_tried_in_one_order() {
+        // With all four files present the first one wins, without it the second, and so on.
+        let order = ["ts", "tsx", "js", "jsx"];
+        for base in ["src/x", "src/x/index"] {
+            for first in 0..order.len() {
+                let present: Vec<RepoPath> = order[first..]
+                    .iter()
+                    .map(|extension| path(&format!("{base}.{extension}")))
+                    .collect();
+                assert_eq!(
+                    infer_module_target(&path("src/main.ts"), "./x", &SourcePaths::new(&present)),
+                    ModuleTarget::File(present[0].clone()),
+                    "{base}"
+                );
+            }
+        }
+        // A file wins over a folder of the same name.
+        let both = [path("src/x.jsx"), path("src/x/index.ts")];
+        assert_eq!(
+            infer_module_target(&path("src/main.ts"), "./x", &SourcePaths::new(&both)),
+            ModuleTarget::File(both[0].clone())
+        );
+        // In the root folder, `.ts` is a whole name, so it can be a folder.
+        let hidden = [path(".ts/index.ts")];
+        assert_eq!(
+            infer_module_target(&path("main.ts"), "./.ts", &SourcePaths::new(&hidden)),
+            ModuleTarget::File(hidden[0].clone())
+        );
+    }
+
+    #[test]
     fn a_relative_specifier_that_matches_nothing_is_not_found_or_unsupported() {
         let cases = [
             ("./missing", "? not_found"),
@@ -285,6 +316,30 @@ mod tests {
         ];
         for (specifier, want) in cases {
             assert_eq!(target("src/main.ts", specifier), want, "{specifier}");
+        }
+    }
+
+    #[test]
+    fn exactly_these_kinds_of_file_are_never_source() {
+        // Written out, so that none can be lost or added unnoticed.
+        let kinds = [
+            "d.ts", "d.mts", "d.cts", "json", "json5", "css", "scss", "sass", "less", "styl",
+            "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "woff", "woff2",
+            "ttf", "otf", "eot", "mp3", "mp4", "webm", "wav", "wasm", "node", "html", "htm", "md",
+            "mdx", "txt", "csv", "xml", "yaml", "yml", "toml", "graphql", "gql", "vue", "svelte",
+            "astro",
+        ];
+        assert_eq!(NEVER_SOURCE.len(), kinds.len());
+        for kind in kinds {
+            for specifier in [
+                format!("./x.{kind}"),
+                format!("./x.{}", kind.to_uppercase()),
+            ] {
+                assert_eq!(target("src/main.ts", &specifier), "? unsupported");
+            }
+            // On its own, it is the name of a hidden file.
+            let hidden = format!("./.{kind}");
+            assert_eq!(target("src/main.ts", &hidden), "? not_found", "{hidden}");
         }
     }
 

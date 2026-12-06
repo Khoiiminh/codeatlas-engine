@@ -20,7 +20,7 @@ ADR-0004 combines two analysis sources: Tree-sitter for structure (ENG-02, ENG-0
 ## Decision
 
 1. **The analyzer reports places, not ids.** For each file it reports `SemanticFacts`: the modules the file names (specifier, position, type-only flag, target) and the declarations each call, reference and heritage clause reaches. A reached declaration is the file and the start of its name (`DeclarationSite`). `codeatlas-core::link` turns facts into `Relationship`s using the ENG-03 symbols:
-   - the target is the symbol declared at that name; a declaration that is no symbol (a local, an enum member, an object-literal member, a declaration file) is no relationship;
+   - the target is the symbol declared at that name; a declaration that is no symbol (a local, an enum member, an object-literal member, a declaration file) is no relationship, and neither is a name that exists although nothing declares it, such as a property of a mapped type;
    - the source of an import is its file; of anything else, the innermost symbol whose declaration contains it, else the file.
 
    Identity therefore has one owner. `scripts/symbol-rules.ts` stays a test oracle only.
@@ -127,6 +127,7 @@ ADR-0004 combines two analysis sources: Tree-sitter for structure (ENG-02, ENG-0
   - The walker stopped at the first type node, so an `import("x")` type nested inside another type (`Promise<import("x").T>`, `implements E<import("x").T>`, a type argument of `new`) was not reported; the fixtures had only top-level ones. ENG-05's comparison with the parser's module sites found it. The walker now records every import type in a pass of its own (`FileWalker.importTypes`), and `codeatlas-fixture-tests` (`tests/module_sites.rs`) requires the parser and the analyzer to agree on every module site of the parser's cases.
   - `SemanticResolver::analyzer` names the resolver on its evidence (`typescript`), and `SemanticReport::resolved` lists the files whose relationships semantic evidence decides.
   - The `CA2001` messages now say what the graph has instead: calls, references and heritage clauses are missing, and import targets are only inferred from the specifiers.
+- 2026-11-29 (ARC-03, [ADR-0017](0017-independent-verification-and-critical-review.md)): fixed a bug that independent verification led to. An imported name that exists although nothing declares it, such as a property of a mapped type behind `export =`, was reported as `not_found`, because the analyzer took a missing declaration for a missing name. A rule test covers five uses of such a name, and a name that really is missing.
 - RT-03: a server mode (protocol version 2) with incremental programs.
 - DIST-01: how the analyzer and Node ship with the engine.
 

@@ -66,6 +66,11 @@ How does `main` receive work so that it always shares `development`'s history, h
 
 - Amended 2026-11-28 (ARC-02): decision 7 added after a review of the live rulesets. In all three repositories the required checks matched the CI jobs meant to block a merge, and each was tied to GitHub Actions as its source, so no other app can report it. "Up to date before merging" was off in every `protect-development`. The same review added the engine's `portability` checks ([ADR-0014](0014-engine-run-model-and-quality-targets.md) decision 7).
 
+- Refined 2026-11-29 by [ADR-0017](0017-independent-verification-and-critical-review.md):
+  - Decision 3: no pull request is merged into `main`, not even one from `development`, because squash and rebase merges would split the histories again. `source-branch` now fails every pull request into `main`, and the check `critical-review`, which a pull request cannot change, fails it too.
+  - Decision 4: `CODEOWNERS` lists every critical file. With one maintainer, GitHub asks nobody for a review, so the mitigation above ("edits to the check itself are reviewed") was not true. `critical-review` now requires it.
+  - The alternative `pull_request_target` stays rejected for `source-branch`. ADR-0017 uses it for `critical-review`, which needs the trusted copy and runs nothing from the pull request.
+
 ## Related records
 
 - [ADR-0009](0009-multi-repository-architecture.md): repository boundaries and operations. This ADR refines how `main` is updated.

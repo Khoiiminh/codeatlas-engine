@@ -83,6 +83,8 @@ Scaffold renames: `codeatlas-analysis` → `codeatlas-application`. New crates: 
 - ENG-01/02/04 and LOC-01 each introduce their port in `codeatlas-application` before the adapter.
 - Domain/application unit tests run with in-memory port fakes only.
 
+- 2026-11-29 ([ADR-0017](0017-independent-verification-and-critical-review.md)): the architecture test also reads the source of the domain and application crates. It rejects every part of `std` that is not on a short list (so files, processes, the network, the environment and the console), also in grouped imports, and macros that print or read files. A red team had shown that the check of crate names alone accepts `std::fs` and `std::process` in the domain.
+
 ## Related records
 
 - Architecture Blueprint v1.3 §1.1, §2, §4

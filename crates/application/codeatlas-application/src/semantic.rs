@@ -487,6 +487,11 @@ mod tests {
                 resolved("a.ts", 9, SemanticFacts::default()),
             ],
             failed: vec![
+                // So is a failure outside it.
+                SemanticFailure {
+                    path: path("node_modules/x/index.js"),
+                    reason: SemanticFailureReason::Unreadable("denied".into()),
+                },
                 SemanticFailure {
                     path: path("c.ts"),
                     reason: SemanticFailureReason::Unreadable("denied".into()),

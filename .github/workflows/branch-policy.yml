@@ -1,7 +1,9 @@
-# Branch policy (ADR-0009, ADR-0013): only `development` of this repository may be merged into `main`.
+# Branch policy (ADR-0013, ADR-0017): no pull request may be merged into `main`.
 #
-# Add the `source-branch` check to the required status checks of the `protect-main` ruleset
-# only. Pull requests into any other branch pass it without a source check.
+# `main` only moves forward by a fast-forward push to a commit of `development`. Squash and rebase
+# merges, the only kinds the branch rules allow, always create new commits, so even a pull request
+# from `development` would split the two histories. Add the `source-branch` check to the required
+# status checks of the `protect-main` ruleset only. Pull requests into any other branch pass it.
 name: Branch policy
 
 on:
@@ -15,25 +17,27 @@ on:
 # The job only compares names; it needs no token rights and checks out no code.
 permissions: {}
 
+# The newest event decides. But re-running an older run repeats its event, base branch included,
+# so this check can be out of date. `critical-review` reads the base branch when it runs, so it
+# is the one that counts; this check says what to do.
+concurrency:
+  group: branch-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   source-branch:
     name: source-branch
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Only development may be merged into main
+      - name: Pull requests go into development, not main
         # Values go through `env`, never straight into the script: branch names can contain
         # shell characters.
         env:
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          THIS_REPO: ${{ github.repository }}
         run: |
-          if [ "$BASE_REF" != "main" ]; then
-            echo "OK: base is $BASE_REF; only pull requests into main are restricted"
-          elif [ "$HEAD_REF" = "development" ] && [ "$HEAD_REPO" = "$THIS_REPO" ]; then
-            echo "OK: $HEAD_REPO:$HEAD_REF -> main"
-          else
-            echo "::error title=Wrong source branch::Pull requests into main must come from development in $THIS_REPO, not $HEAD_REPO:$HEAD_REF. Change the base branch to development."
+          if [ -z "$BASE_REF" ] || [ "$BASE_REF" = "main" ]; then
+            echo "::error title=Wrong base branch::main only moves by a fast-forward push to a commit of development (ADR-0013 decision 2). Change the base branch to development."
             exit 1
           fi
+          echo "OK: the base is not main"

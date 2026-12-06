@@ -7,7 +7,7 @@ use codeatlas_application::{
     CancelFlag, NoProgress, Phase, Progress, ProgressReporter, RunContext, ScanError, ScanOptions,
     ScanRepository, ScanRequest, SourceScanner,
 };
-use codeatlas_core::{IgnorePolicy, Inventory, RepoPath, SkipReason};
+use codeatlas_core::{DEFAULT_IGNORED_DIR_NAMES, IgnorePolicy, Inventory, RepoPath, SkipReason};
 use codeatlas_scanner_fs::FsSourceScanner;
 use tempfile::TempDir;
 
@@ -77,6 +77,59 @@ fn keeps_source_files_and_skips_dependency_and_build_folders() {
             ("node_modules", &SkipReason::IgnoredDirectory),
             ("packages/app/dist", &SkipReason::IgnoredDirectory),
         ]
+    );
+}
+
+#[test]
+fn every_default_folder_is_skipped_and_reported() {
+    let dir = repo(&[("src/app.ts", "export {};\n")]);
+    for name in DEFAULT_IGNORED_DIR_NAMES {
+        write(dir.path(), &format!("web/{name}/gen.js"), b"export {};\n");
+    }
+    let inv = scan(dir.path(), &ScanOptions::default());
+    assert_eq!(paths(&inv), ["src/app.ts"]);
+    let skipped: Vec<&str> = skips(&inv).into_iter().map(|(p, _)| p).collect();
+    let mut expected: Vec<String> = DEFAULT_IGNORED_DIR_NAMES
+        .iter()
+        .map(|name| format!("web/{name}"))
+        .collect();
+    expected.sort();
+    assert_eq!(skipped, expected);
+}
+
+#[test]
+fn a_file_is_too_large_only_above_the_limit() {
+    let dir = repo(&[]);
+    for (name, size) in [("below.ts", 99), ("at.ts", 100), ("above.ts", 101)] {
+        write(dir.path(), name, &vec![b' '; size]);
+    }
+    let options = ScanOptions {
+        max_file_bytes: Some(100),
+        ..ScanOptions::default()
+    };
+    assert_eq!(paths(&scan(dir.path(), &options)), ["at.ts", "below.ts"]);
+
+    // The default limit keeps ordinary files. Minified bundles above 2 MiB are left out.
+    let dir = repo(&[]);
+    let limit = 2 * 1024 * 1024;
+    for (name, size) in [
+        ("small.ts", 3000),
+        ("at.ts", limit),
+        ("above.ts", limit + 1),
+    ] {
+        write(dir.path(), name, &vec![b' '; size]);
+    }
+    let inv = scan(dir.path(), &ScanOptions::default());
+    assert_eq!(paths(&inv), ["at.ts", "small.ts"]);
+    assert_eq!(
+        skips(&inv),
+        [(
+            "above.ts",
+            &SkipReason::TooLarge {
+                size_bytes: limit as u64 + 1,
+                limit_bytes: limit as u64
+            }
+        )]
     );
 }
 

@@ -5,8 +5,10 @@
 // The Rust tests in tests/fixtures check that every expectation points at real source text.
 // This script checks what only a compiler can: the file inventory, the exact diagnostics, where
 // every import resolves, which declaration every call, reference and heritage edge reaches,
-// and that the symbol list is exactly right (scripts/symbol-rules.ts, ENG-03). Every folder under tests/fixtures except src, tests and
-// target is a fixture and must have expected.json. Exits non-zero if any fixture disagrees.
+// that the symbol list is exactly right (scripts/symbol-rules.ts, ENG-03), and that the edges and
+// unresolved references are complete, with their type-only flags and reasons
+// (scripts/relationship-rules.ts, ADR-0017). Every folder under tests/fixtures except src, tests
+// and target is a fixture and must have expected.json. Exits non-zero if any fixture disagrees.
 //
 // TypeScript projects: expected.json may list "typescriptProjects", tsconfig paths relative to
 // the fixture folder (for a monorepo, one per package; for a plain JavaScript project, a
@@ -19,6 +21,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
+import { moduleSitesOf, usesOf } from "./relationship-rules.ts";
 import { primary, symbolsOf } from "./symbol-rules.ts";
 
 /** What tsserver assumes for a jsconfig.json before reading it (as src/analysis/projects.ts). */
@@ -44,6 +47,7 @@ interface Expected {
         line: number;
         text: string;
         specifier?: string;
+        typeOnly?: boolean;
     }[];
     unresolved: {
         kind: string;
@@ -75,7 +79,8 @@ interface Decl {
     kind: string;
     node: ts.Node;
     path: string;
-    line: number;
+    /** Where its name starts: a line can hold other declarations, such as parameters. */
+    nameStart: number;
 }
 
 const engineRoot = resolve(import.meta.dirname, "../../..");
@@ -103,6 +108,19 @@ function sameSet(label: string, actual: string[], expected: string[]): void {
     for (const x of [...e].filter((x) => !a.has(x)).sort()) fail(`${label}: missing ${x}`);
 }
 
+/** Like `sameSet`, but every repetition counts: two calls on one line are two edges. */
+function sameList(label: string, actual: string[], expected: string[]): void {
+    const numbered = (items: string[]): string[] => {
+        const seen = new Map<string, number>();
+        return items.map((item) => {
+            const n = (seen.get(item) ?? 0) + 1;
+            seen.set(item, n);
+            return n === 1 ? item : `${item} (number ${n})`;
+        });
+    };
+    sameSet(label, numbered(actual), numbered(expected));
+}
+
 function checkFixture(name: string): void {
     const fixtureDir = join(fixturesDir, name);
     const expected = JSON.parse(readFileSync(join(fixtureDir, "expected.json"), "utf8")) as Expected;
@@ -112,6 +130,8 @@ function checkFixture(name: string): void {
     // One program per TypeScript project; each file is owned by the first project that has it.
     const owners = new Map<string, Owner>();
     const diagnosticKeys: string[] = [];
+    // Names that TypeScript says two `export *` sources export (TS2308).
+    const ambiguous = new Set<string>();
     const lineOf = (sf: ts.SourceFile, pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
     for (const project of expected.typescriptProjects ?? [join(expected.root, "tsconfig.json")]) {
         const configPath = join(fixtureDir, project);
@@ -138,6 +158,9 @@ function checkFixture(name: string): void {
         for (const d of ts.getPreEmitDiagnostics(program)) {
             if (d.file && own.includes(d.file)) {
                 diagnosticKeys.push(`${rel(d.file.fileName)}:${lineOf(d.file, d.start ?? 0)} TS${d.code}`);
+                const message = ts.flattenDiagnosticMessageText(d.messageText, " ");
+                const name = d.code === 2308 ? /named '([^']+)'/.exec(message)?.[1] : undefined;
+                if (name) ambiguous.add(name);
             }
         }
     }
@@ -165,7 +188,7 @@ function checkFixture(name: string): void {
     for (const [path, sf] of byPath) {
         for (const s of symbolsOf(path, sf, owner(path).checker)) {
             for (const d of s.declarations) {
-                decls.push({ id: s.id, kind: s.kind, node: d.node, path, line: lineOf(sf, d.nameNode.getStart(sf)) });
+                decls.push({ id: s.id, kind: s.kind, node: d.node, path, nameStart: d.nameNode.getStart(sf) });
             }
             const line = lineOf(sf, primary(s).nameNode.getStart(sf));
             symbolKeys.push(symbolKey({ ...s, line }));
@@ -203,8 +226,9 @@ function checkFixture(name: string): void {
         }
         for (const decl of symbol?.declarations ?? []) {
             const sf = decl.getSourceFile();
-            const nameNode = ts.getNameOfDeclaration(decl as ts.Declaration) ?? decl;
-            const hit = decls.find((d) => d.path === rel(sf.fileName) && d.line === lineOf(sf, nameNode.getStart(sf)));
+            const nameNode = ts.getNameOfDeclaration(decl as ts.Declaration) ?? anonymousName(decl, sf);
+            const start = nameNode.getStart(sf);
+            const hit = decls.find((d) => d.path === rel(sf.fileName) && d.nameStart === start);
             if (hit) return hit.id;
         }
         return undefined;
@@ -245,7 +269,10 @@ function checkFixture(name: string): void {
     for (const u of expected.unresolved.filter((u) => u.kind === "imports" && u.reason !== "dynamic")) {
         const sf = byPath.get(u.path)!;
         const resolved = ts.resolveModuleName(u.specifier, sf.fileName, owner(u.path).options, ts.sys).resolvedModule;
-        const ok = u.reason === "unsupported" ? !resolved || !SOURCE.test(resolved.resolvedFileName) : !resolved;
+        // A module that exists but is not source is unsupported; one that does not exist is not found.
+        const exists = resolved !== undefined || existsSync(resolve(dirname(sf.fileName), u.specifier));
+        const source = resolved !== undefined && SOURCE.test(resolved.resolvedFileName);
+        const ok = !source && u.reason === (exists ? "unsupported" : "not_found");
         if (!ok)
             fail(
                 `unresolved import ${u.path} "${u.specifier}" (${u.reason}) resolves to ${resolved?.resolvedFileName}`,
@@ -287,6 +314,125 @@ function checkFixture(name: string): void {
         if (pos !== undefined && enclosing(u.path, pos) !== u.from)
             fail(`unresolved call ${u.specifier}: enclosing symbol is ${enclosing(u.path, pos)}`);
     }
+
+    // 7. The lists are complete: nothing that a file refers to is missing from them, and they list
+    //    nothing else. Both sides are worked out apart from the analyzer (relationship-rules.ts).
+    const modules: string[] = [];
+    const resolvedUses: string[] = [];
+    const unresolvedUses: string[] = [];
+    for (const [path, sf] of byPath) {
+        const { checker, options } = owner(path);
+        const at = (node: ts.Node) => `${path}:${lineOf(sf, node.getStart(sf))}`;
+        for (const site of moduleSitesOf(sf, checker)) {
+            modules.push(moduleKey({ ...site, at: at(site.node) }));
+        }
+        for (const use of usesOf(sf, checker)) {
+            const from = enclosing(path, use.node.getStart(sf));
+            const name = use.node.kind === ts.SyntaxKind.SuperKeyword ? baseClass(use.node) : use.node;
+            const imported = importOf(use.node, checker);
+            const to = name && target(name, path);
+            if (imported && ambiguous.has(imported.name)) {
+                unresolvedUses.push(`${use.kind} ${from} -> ? ${use.node.getText(sf)} (ambiguous) at ${at(use.node)}`);
+            } else if (to) {
+                resolvedUses.push(`${use.kind} ${from} -> ${to} at ${at(use.node)}`);
+            } else if (use.kind === "calls" || use.kind === "references") {
+                // Not declared anywhere, or used through an import of a module that does not exist.
+                const root = leftmost(use.node);
+                const missing = importOf(root, checker)?.specifier;
+                const found =
+                    missing === undefined
+                        ? checker.getSymbolAtLocation(root) !== undefined || !ts.isIdentifier(root)
+                        : missing.startsWith("node:") ||
+                          existsSync(resolve(dirname(sf.fileName), missing)) ||
+                          ts.resolveModuleName(missing, sf.fileName, options, ts.sys).resolvedModule !== undefined;
+                if (!found && (use.kind === "calls" || missing === undefined)) {
+                    const text = nameWithObjects(use.node).getText(sf);
+                    unresolvedUses.push(`${use.kind} ${from} -> ? ${text} (not_found) at ${at(use.node)}`);
+                }
+            }
+        }
+    }
+    const isModule = (e: { kind: string }) => e.kind === "imports" || e.kind === "exports";
+    sameList("module references", modules, [
+        ...expected.edges.filter(isModule).map((e) => moduleKey({ ...e, specifier: e.specifier!, at: placeOf(e) })),
+        ...expected.unresolved
+            .filter(isModule)
+            .map((u) => moduleKey({ ...u, computed: u.reason === "dynamic", at: placeOf(u) })),
+    ]);
+    sameSet(
+        "external modules",
+        expected.edges.filter((e) => e.to.startsWith("external:")).map((e) => e.to.slice("external:".length)),
+        expected.externalModules,
+    );
+    sameList(
+        "calls, references and heritage",
+        resolvedUses,
+        expected.edges.filter((e) => !isModule(e)).map((e) => `${e.kind} ${e.from} -> ${e.to} at ${placeOf(e)}`),
+    );
+    sameList(
+        "unresolved calls and references",
+        unresolvedUses,
+        expected.unresolved
+            .filter((u) => !isModule(u))
+            .map((u) => `${u.kind} ${u.from} -> ? ${u.specifier} (${u.reason}) at ${placeOf(u)}`),
+    );
+    // Every module reference comes from its file, whatever is around it.
+    for (const e of [...expected.edges, ...expected.unresolved].filter(isModule)) {
+        if (e.from !== `file:${e.path}`) fail(`${e.kind} at ${placeOf(e)}: it comes from ${e.from}, not its file`);
+    }
+}
+
+/** An anonymous default export is named by its `default` keyword. */
+function anonymousName(decl: ts.Node, sf: ts.SourceFile): ts.Node {
+    return (
+        decl
+            .getChildren(sf)
+            .flatMap((c) => [c, ...c.getChildren(sf)])
+            .find((c) => c.kind === ts.SyntaxKind.DefaultKeyword) ?? decl
+    );
+}
+
+function placeOf(entry: { path: string; line: number }): string {
+    return `${entry.path}:${entry.line}`;
+}
+
+function moduleKey(site: {
+    kind: string;
+    specifier: string;
+    at: string;
+    typeOnly?: boolean;
+    computed?: boolean;
+}): string {
+    const flags = `${site.typeOnly ? " (type only)" : ""}${site.computed ? " (computed)" : ""}`;
+    return `${site.kind} "${site.specifier}" at ${site.at}${flags}`;
+}
+
+/** The base class that `super(…)` calls. */
+function baseClass(node: ts.Node): ts.Node | undefined {
+    const owner = ts.findAncestor(node, ts.isClassLike);
+    const base = owner?.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    return base && ts.isPropertyAccessExpression(base) ? base.name : base;
+}
+
+/** `a.b` for the name `b` in `a.b.c`, and the name itself if nothing is in front of it. */
+function nameWithObjects(node: ts.Node): ts.Node {
+    return ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
+}
+
+/** The name that `a.b.c` starts with. */
+function leftmost(node: ts.Node): ts.Node {
+    let current = nameWithObjects(node);
+    while (ts.isPropertyAccessExpression(current)) current = current.expression;
+    return current;
+}
+
+/** The module and the exported name that an imported name stands for. */
+function importOf(node: ts.Node, checker: ts.TypeChecker): { specifier: string; name: string } | undefined {
+    const declared = checker.getSymbolAtLocation(node)?.declarations?.[0];
+    const declaration = declared && ts.findAncestor(declared, ts.isImportDeclaration);
+    if (!declared || !declaration || !ts.isStringLiteral(declaration.moduleSpecifier)) return undefined;
+    const name = ts.isImportSpecifier(declared) ? (declared.propertyName ?? declared.name).text : "";
+    return { specifier: declaration.moduleSpecifier.text, name };
 }
 
 const fixtures = readdirSync(fixturesDir, { withFileTypes: true })

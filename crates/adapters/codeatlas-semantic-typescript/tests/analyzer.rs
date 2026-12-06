@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use codeatlas_application::{RunContext, SemanticFailureReason, SemanticOutput, SemanticResolver};
@@ -79,6 +80,49 @@ fn positions_use_utf16_characters_and_the_engines_line_breaks() {
     );
 }
 
+#[test]
+fn only_declarations_that_could_be_symbols_are_reported() {
+    // A parameter property is a class member, so it could be a symbol; a plain parameter
+    // (`x`, `n`) could not, so a reference to it is not reported (references.ts, header).
+    let Some(resolver) = analyzer() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "a.ts",
+        "export function keep(n: number) { return n; }
+export class C {
+    constructor(x: number, public z: number) {
+        keep(x);
+        keep(z);
+    }
+}
+",
+    );
+    let output = run(&resolver, dir.path(), &["a.ts"]);
+    assert!(output.failed.is_empty(), "{:?}", output.failed);
+    let site = |line, character| {
+        ReferenceTarget::Declarations(vec![DeclarationSite {
+            path: RepoPath::new("a.ts").unwrap(),
+            name_start: Position::new(line, character),
+        }])
+    };
+    let mut got: Vec<_> = file(&output, "a.ts")
+        .facts
+        .references
+        .iter()
+        .map(|r| (r.kind, r.range, r.target.clone()))
+        .collect();
+    got.sort_by_key(|(_, range, _)| range.start());
+    assert_eq!(
+        got,
+        [
+            (ReferenceKind::Call, range(3, 8, 3, 12), site(0, 16)),
+            (ReferenceKind::Call, range(4, 8, 4, 12), site(0, 16)),
+            (ReferenceKind::Reference, range(4, 13, 4, 14), site(2, 34)),
+        ]
+    );
+}
+
 /// `c0000.ts` imports `c0001.ts`, which imports `c0002.ts`, and so on: the type of each `box`
 /// needs the type of the next one, so the checker recurses once per file.
 fn chain(root: &Path, length: usize) -> Vec<String> {
@@ -126,6 +170,25 @@ fn a_3000_file_import_chain_does_not_overflow_the_stack() {
     });
     let output = run(&small, dir.path(), &files);
     assert!(!output.failed.is_empty(), "expected a stack overflow");
+    // Every file is reported exactly once, the one that TypeScript failed on included, and the
+    // error names it.
+    let reported: BTreeSet<&str> = output
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .chain(output.failed.iter().map(|f| f.path.as_str()))
+        .collect();
+    assert_eq!(reported, files.iter().copied().collect());
+    assert_eq!(output.files.len() + output.failed.len(), files.len());
+    let first = &output.failed[0];
+    assert!(
+        matches!(
+            &first.reason,
+            SemanticFailureReason::AnalyzerFailed(m)
+                if m.contains(&format!("TypeScript failed in {}:", first.path))
+        ),
+        "{first:?}"
+    );
     assert!(
         output.failed.iter().all(|f| matches!(
             &f.reason,
@@ -156,6 +219,33 @@ fn configuration_problems_are_reported_and_the_files_still_analysed() {
     let location = problem.location.as_ref().unwrap();
     assert_eq!(location.path.as_str(), "tsconfig.json");
     assert_eq!(location.range.start().line, 2);
+}
+
+#[test]
+fn a_problem_outside_the_repository_has_no_location_in_it() {
+    let Some(resolver) = analyzer() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "outer/base.json",
+        "{ \"compilerOptions\": { \"bogusOption\": true } }\n",
+    );
+    write(
+        dir.path(),
+        "repo/tsconfig.json",
+        "{ \"extends\": \"../outer/base.json\" }\n",
+    );
+    write(dir.path(), "repo/a.ts", "export const a = 1;\n");
+    let output = run(&resolver, &dir.path().join("repo"), &["a.ts"]);
+    assert_eq!(output.files.len(), 1);
+    assert_eq!(output.problems.len(), 1, "{:?}", output.problems);
+    let problem = &output.problems[0];
+    assert!(
+        problem.message.contains("bogusOption"),
+        "{}",
+        problem.message
+    );
+    assert_eq!(problem.location, None);
 }
 
 #[test]

@@ -1,0 +1,31 @@
+{
+  "symbols": [
+    {
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "0:9-0:15",
+          "range": "0:0-2:1"
+        }
+      ],
+      "exported": true,
+      "id": "symbol:commonjs-component.jsx#Widget",
+      "kind": "function",
+      "name": "Widget"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "4:9-4:15",
+          "range": "4:0-6:1"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:commonjs-component.jsx#Hidden",
+      "kind": "function",
+      "name": "Hidden"
+    }
+  ],
+  "truncated": null
+}

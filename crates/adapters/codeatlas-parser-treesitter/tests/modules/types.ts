@@ -14,3 +14,8 @@ const value = import("./value");
 let asValue = import("./as-value") as Promise<import("./as-type").T>;
 function generic<T = import("./default").D>() {}
 declare const ambient: typeof import("./ambient");
+type Alias = import("./alias").T;
+function isP(x: unknown): x is import("./predicate").P {
+    return true;
+}
+function assertQ(x: unknown): asserts x is import("./asserts").Q {}

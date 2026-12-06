@@ -434,6 +434,47 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_symbol_takes_its_kind_from_one_fixed_order() {
+        let order = [
+            SymbolKind::Class,
+            SymbolKind::Enum,
+            SymbolKind::Function,
+            SymbolKind::Method,
+            SymbolKind::Variable,
+            SymbolKind::Property,
+            SymbolKind::Namespace,
+            SymbolKind::Interface,
+            SymbolKind::TypeAlias,
+        ];
+        assert_eq!(order.len(), SymbolKind::ALL.len());
+        for (i, &wins) in order.iter().enumerate() {
+            for &loses in &order[i + 1..] {
+                // The losing kind comes first in the file, so its position cannot decide.
+                let symbols = build_symbols(
+                    &path(),
+                    vec![decl("X", loses, 0, false), decl("X", wins, 4, false)],
+                    &BTreeSet::new(),
+                );
+                let [symbol] = &symbols[..] else {
+                    panic!("{wins} and {loses} did not merge: {symbols:?}");
+                };
+                assert_eq!(symbol.kind(), wins, "against {loses}");
+                assert_eq!(symbol.primary().range.start().line, 4, "against {loses}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_declaration_reported_twice_counts_once() {
+        let once = vec![decl("A", SymbolKind::Class, 0, true)];
+        let twice = [once.clone(), once.clone()].concat();
+        assert_eq!(
+            build_symbols(&path(), twice, &BTreeSet::new()),
+            build_symbols(&path(), once, &BTreeSet::new())
+        );
+    }
+
+    #[test]
     fn export_lists_export_module_scope_names_only() {
         let exported: BTreeSet<String> = ["a", "Box.size", "imported"]
             .into_iter()

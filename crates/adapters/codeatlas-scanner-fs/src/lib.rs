@@ -247,3 +247,41 @@ fn unreadable(root: &Path, err: &ignore::Error) -> Result<SkippedEntry, ScanErro
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    fn refused() -> ignore::Error {
+        ignore::Error::Io(io::Error::other("refused"))
+    }
+
+    fn refused_at(path: &str) -> ignore::Error {
+        ignore::Error::WithPath {
+            path: path.into(),
+            err: Box::new(refused()),
+        }
+    }
+
+    #[test]
+    fn only_a_walk_error_inside_the_root_becomes_a_skipped_entry() {
+        let root = Path::new("repo");
+        let skipped = unreadable(root, &refused_at("repo/locked")).unwrap();
+        assert_eq!(skipped.path.as_str(), "locked");
+        assert!(matches!(skipped.reason, SkipReason::Unreadable { .. }));
+        // The root itself, two folders outside it, and an error that names no path.
+        for error in [
+            refused_at("repo"),
+            refused_at("elsewhere/locked"),
+            refused_at("repository/locked"),
+            refused(),
+        ] {
+            assert!(
+                matches!(unreadable(root, &error), Err(ScanError::Io { .. })),
+                "{error}"
+            );
+        }
+    }
+}

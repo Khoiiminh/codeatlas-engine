@@ -22,8 +22,18 @@ pub fn engine_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The analyzer of this checkout, or `None` when it cannot run here. CI must be able to run it
-/// (ADR-0014 decision 7), so there a missing Node or `npm ci` fails the test instead.
+/// Tests that need Node fail without it, so a missing tool cannot look like a passing test. On a
+/// machine without Node, CODEATLAS_SKIP_NODE_TESTS=1 skips them; CI must run them (ADR-0017).
+fn cannot_run(reason: &str) {
+    let skip = env::var_os("CODEATLAS_SKIP_NODE_TESTS").is_some() && env::var_os("CI").is_none();
+    assert!(
+        skip,
+        "{reason}. To skip these tests outside CI, set CODEATLAS_SKIP_NODE_TESTS=1."
+    );
+    eprintln!("{reason}; skipped because CODEATLAS_SKIP_NODE_TESTS is set");
+}
+
+/// The analyzer of this checkout, or `None` when it cannot run here.
 pub fn analyzer() -> Option<TypeScriptResolver> {
     let node = env::var_os("CODEATLAS_NODE").map_or_else(|| PathBuf::from("node"), PathBuf::from);
     let package = engine_root().join("packages/typescript-analyzer");
@@ -35,13 +45,7 @@ pub fn analyzer() -> Option<TypeScriptResolver> {
         .join("node_modules/typescript/package.json")
         .is_file();
     if !(runs && installed) {
-        assert!(
-            env::var_os("CI").is_none(),
-            "CI must run the TypeScript analyzer: install Node and run npm ci in packages/typescript-analyzer"
-        );
-        eprintln!(
-            "the TypeScript analyzer cannot run here (Node, or npm ci in packages/typescript-analyzer); skipping"
-        );
+        cannot_run("Install Node and run npm ci in packages/typescript-analyzer first");
         return None;
     }
     Some(TypeScriptResolver::new(AnalyzerCommand::node(

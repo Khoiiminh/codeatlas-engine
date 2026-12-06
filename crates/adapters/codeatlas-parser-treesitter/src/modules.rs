@@ -402,17 +402,62 @@ fn push_code(out: &mut String, code: Option<u32>) {
 mod tests {
     use super::unescape;
 
+    /// A backslash and `rest`. An editing tool once decoded the four-digit escapes in these
+    /// tests, which left nothing to decode, so the tests could not fail (ADR-0017). Such
+    /// escapes are put together here instead.
+    fn escape(rest: &str) -> String {
+        format!("\\{rest}")
+    }
+
     #[test]
     fn escapes_are_decoded_as_the_compiler_reads_them() {
         assert_eq!(unescape("./plain"), "./plain");
         assert_eq!(unescape(r"./o\x2Ets"), "./o.ts");
         assert_eq!(unescape(r"./g\u{2e}js"), "./g.js");
-        assert_eq!(unescape(r"./a"), "./a");
-        assert_eq!(unescape(r"😀"), "\u{1F600}");
         assert_eq!(unescape(r"\uD83D"), "\u{fffd}");
         assert_eq!(unescape(r#"a\"b\'c\\d\/"#), "a\"b'c\\d/");
         assert_eq!(unescape("a\\\nb\\\r\nc"), "abc");
         assert_eq!(unescape(r"\n\t\0"), "\n\t\0");
         assert_eq!(unescape("end\\"), "end\\");
+    }
+
+    #[test]
+    fn every_simple_escape_gives_its_character() {
+        for (letter, code) in [
+            ("n", 10),
+            ("r", 13),
+            ("t", 9),
+            ("b", 8),
+            ("f", 12),
+            ("v", 11),
+            ("0", 0),
+        ] {
+            let text = escape(letter);
+            assert_eq!(unescape(&text), char::from(code).to_string(), "{text}");
+        }
+    }
+
+    #[test]
+    fn four_digit_escapes_are_code_units_and_pairs_are_one_character() {
+        let decoded = |escapes: &[&str]| {
+            let text: String = escapes.iter().map(|rest| escape(rest)).collect();
+            unescape(&text)
+        };
+        assert_eq!(decoded(&["u0061", "u00e9"]), "a\u{e9}");
+        assert_eq!(decoded(&["uD83D", "uDE00"]), "\u{1F600}");
+        // The first and the last character that need a pair.
+        assert_eq!(decoded(&["uD800", "uDC00"]), "\u{10000}");
+        assert_eq!(decoded(&["uDBFF", "uDFFF"]), "\u{10FFFF}");
+        // Half a pair is no character, and what follows it is read on its own.
+        assert_eq!(decoded(&["uD83D", "u0061"]), "\u{FFFD}a");
+        assert_eq!(decoded(&["uDE00", "uD83D"]), "\u{FFFD}\u{FFFD}");
+    }
+
+    #[test]
+    fn every_line_break_continues_the_string() {
+        for line_break in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+            let text = format!("a{}b", escape(line_break));
+            assert_eq!(unescape(&text), "ab", "{line_break:?}");
+        }
     }
 }
