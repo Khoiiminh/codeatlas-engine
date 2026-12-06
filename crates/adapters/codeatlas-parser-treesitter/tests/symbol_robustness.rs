@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 use codeatlas_application::{LanguageParser, NeverCancelled, ParseInput, ParseLimits};
 use codeatlas_core::{Language, ParsedSource, Position, RepoPath, SymbolLimit};
 use codeatlas_parser_treesitter::TreeSitterParser;
-use codeatlas_parser_treesitter::symbols::MAX_NAMESPACE_DEPTH;
+
+/// The documented limit, written out: taken from the code under test, it would change
+/// together with it.
+const MAX_NAMESPACE_DEPTH: usize = 32;
 
 const LANGUAGES: [(Language, &str); 4] = [
     (Language::TypeScript, "case.ts"),

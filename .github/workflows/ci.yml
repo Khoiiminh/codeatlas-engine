@@ -8,8 +8,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. Each push to `development` or `main` has its
+# own group, so every commit there gets a complete result.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -19,20 +21,26 @@ jobs:
   rust:
     name: rust
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # ENG-04: the semantic tests run the TypeScript analyzer, a Node program (ADR-0015).
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: packages/typescript-analyzer/package-lock.json
       - name: Install the TypeScript analyzer
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: packages/typescript-analyzer
+      # ADR-0017: the tool that scores planted mistakes. Its tests build a small Rust project.
+      - name: Tests of the scoring tool
+        run: node --test scripts/verification/score.test.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --exclude codeatlas-architecture-tests
@@ -52,25 +60,31 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # ENG-04: the semantic tests run the TypeScript analyzer, a Node program (ADR-0015).
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: packages/typescript-analyzer/package-lock.json
       - name: Install the TypeScript analyzer
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: packages/typescript-analyzer
+      # ADR-0017: each system stops programs in its own way, so the scoring tool is tested here too.
+      - name: Tests of the scoring tool
+        run: node --test scripts/verification/score.test.mjs
       - run: cargo test --workspace --locked --exclude codeatlas-architecture-tests
 
   # Report only (ADR-0014): times the engine on a generated 1-million-line repository, including
@@ -80,19 +94,22 @@ jobs:
   benchmark:
     name: benchmark
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # ENG-04: the semantic tests run the TypeScript analyzer, a Node program (ADR-0015).
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: packages/typescript-analyzer/package-lock.json
       - name: Install the TypeScript analyzer
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: packages/typescript-analyzer
       - name: Engine throughput on a generated repository (ADR-0014)
         run: cargo test --release --locked -p codeatlas-fixture-tests --test benchmark -- --ignored --nocapture
@@ -101,29 +118,39 @@ jobs:
   architecture:
     name: architecture
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test -p codeatlas-architecture-tests --locked
+      - name: Every file is classified for critical review (ADR-0017)
+        run: |
+          node --test .github/critical-review/gate.test.mjs
+          node .github/critical-review/gate.mjs check
 
   # FND-03: canonical contracts. Rust schema/compatibility tests run in the `rust` job
   # (crates/adapters/codeatlas-protocol/tests/contract_compatibility.rs).
   contracts:
     name: contracts
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: packages/contracts
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: packages/contracts/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Generated types match the schema
         run: npm run check:generated
       - name: Formatting (Prettier, 4-space indent)
@@ -139,26 +166,32 @@ jobs:
           mkdir -p "$RUNNER_TEMP/contracts"
           npm pack --pack-destination "$RUNNER_TEMP/contracts"
           sha256sum "$RUNNER_TEMP"/contracts/*.tgz
-      - uses: actions/upload-artifact@v7
+      # Only merged code is published: a pull request, from a fork too, could otherwise upload
+      # its own contract under this name. The commit in the name says where it came from.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
         with:
-          name: codeatlas-contracts
+          name: codeatlas-contracts-${{ github.sha }}
           path: ${{ runner.temp }}/contracts/*.tgz
           if-no-files-found: error
 
   typescript-analyzer:
     name: typescript-analyzer
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: packages/typescript-analyzer
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: packages/typescript-analyzer/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - name: Fixture expectations agree with the TypeScript compiler (FND-04)
         run: npm run check:fixtures
@@ -166,3 +199,23 @@ jobs:
         run: npm run check:parser-cases
       - name: Symbol cases agree with the TypeScript compiler (ENG-03)
         run: npm run check:symbol-cases
+
+  # Required check (ADR-0017): every other job except the report-only benchmark ended with
+  # success. GitHub counts a skipped job as passed; this job does not. `gate.mjs check` fails when
+  # a job is missing from `needs`, so a new job cannot be left out by accident.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [rust, portability, architecture, contracts, typescript-analyzer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every required job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          [ -n "$RESULTS" ] || exit 1
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || exit 1
+          done

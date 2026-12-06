@@ -1,6 +1,7 @@
 //! ENG-02: `FsSourceReader` returns exactly the content the scanner inventoried.
 
 use std::fs;
+use std::path::Path;
 
 use codeatlas_application::{ReadError, RunContext, ScanOptions, ScanRepository, SourceReader};
 use codeatlas_core::{Inventory, SourceFile};
@@ -58,6 +59,66 @@ fn a_file_edited_after_the_scan_is_refused() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn a_link_to_an_identical_file_is_refused() {
+    let (dir, inventory) = scanned(&[("a.ts", "export const a = 1;\n")]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copy = elsewhere.path().join("copy.ts");
+    fs::rename(dir.path().join("a.ts"), &copy).unwrap();
+    if !symlink(&copy, &dir.path().join("a.ts")) {
+        // As in edge_cases.rs: CI can create symlinks on every system, so there this must run.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must be able to create symlinks"
+        );
+        eprintln!("symlinks not available here; skipping");
+        return;
+    }
+    assert_eq!(
+        FsSourceReader.read(dir.path(), file(&inventory, "a.ts")),
+        Err(ReadError::ChangedSinceScan)
+    );
+}
+
+/// The size of a link is not the size of its target: on Linux and macOS it is the length of
+/// the target's path, on Windows it is 0. So a link can have exactly the size the scan found,
+/// and only its kind shows that it is not the file. Without that check, a link to a device
+/// such as `/dev/zero` would be read for ever.
+#[test]
+fn a_link_of_the_expected_size_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("a.ts");
+    if !symlink(Path::new("target.txt"), &link) {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must be able to create symlinks"
+        );
+        eprintln!("symlinks not available here; skipping");
+        return;
+    }
+    // The target gets exactly as many bytes as the link has, and the scan sees them as `a.ts`.
+    let size = fs::symlink_metadata(&link).unwrap().len();
+    let content = "/".repeat(size as usize);
+    fs::write(dir.path().join("target.txt"), &content).unwrap();
+    assert_eq!(fs::read_to_string(&link).unwrap(), content);
+    let (_scanned, inventory) = scanned(&[("a.ts", &content)]);
+    assert_eq!(file(&inventory, "a.ts").size_bytes, size);
+    assert_eq!(
+        FsSourceReader.read(dir.path(), file(&inventory, "a.ts")),
+        Err(ReadError::ChangedSinceScan)
+    );
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> bool {
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+#[cfg(windows)]
+fn symlink(target: &Path, link: &Path) -> bool {
+    std::os::windows::fs::symlink_file(target, link).is_ok()
 }
 
 #[test]

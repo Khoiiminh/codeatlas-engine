@@ -127,6 +127,9 @@ fn imports_in_types_are_type_only_and_values_are_not() {
             "13 \"./as-type\" type",
             "14 \"./default\" type",
             "15 \"./ambient\" type",
+            "16 \"./alias\" type",
+            "17 \"./predicate\" type",
+            "20 \"./asserts\" type",
         ],
     );
 }
@@ -206,6 +209,67 @@ fn a_barrel_that_imports_nothing_still_has_its_re_exports() {
             ("./c", ModuleReferenceKind::ReExport, true),
         ]
     );
+}
+
+#[test]
+fn an_import_in_a_mapped_type_stays_type_only_in_a_broken_file() {
+    // Each line misses its closing brace, so the parser recovers, and the modifier's annotation
+    // (`?:`, `-?:`, `+?:`) can be the only type around the import. The module table above still
+    // says type-only, and the analyzer says so too for these lines. These are errors, so they
+    // cannot be case files.
+    for line in [
+        "type A = { [K in \"a\"]?: import(\"./b\").T\n",
+        "type A = { [K in \"a\"]-?: import(\"./b\").T\n",
+        "type A = { [K in \"a\"]+?: import(\"./b\").T\n",
+        "const q = <{ [K in \"a\"]-?: import(\"./b\").T\n",
+    ] {
+        let path = RepoPath::new("broken.ts").unwrap();
+        let parsed = TreeSitterParser
+            .parse(
+                &ParseInput {
+                    path: &path,
+                    language: Language::TypeScript,
+                    text: line,
+                },
+                &ParseLimits::default(),
+                &NeverCancelled,
+            )
+            .unwrap();
+        assert!(!parsed.is_clean(), "{line}: this line should be broken");
+        let found: Vec<(&str, bool)> = parsed
+            .modules()
+            .iter()
+            .map(|m| (m.specifier.as_str(), m.type_only))
+            .collect();
+        assert_eq!(found, [("./b", true)], "{line}");
+    }
+}
+
+#[test]
+fn an_import_type_that_is_not_a_string_names_no_module() {
+    // TypeScript accepts only a string there. This one is an error, so it cannot be a case file.
+    let text = "declare const name: string;
+let a: import(name).A;
+let b: import(\"./b\").B;
+";
+    let path = RepoPath::new("types.ts").unwrap();
+    let parsed = TreeSitterParser
+        .parse(
+            &ParseInput {
+                path: &path,
+                language: Language::TypeScript,
+                text,
+            },
+            &ParseLimits::default(),
+            &NeverCancelled,
+        )
+        .unwrap();
+    let found: Vec<(&str, bool)> = parsed
+        .modules()
+        .iter()
+        .map(|m| (m.specifier.as_str(), m.type_only))
+        .collect();
+    assert_eq!(found, [("./b", true)]);
 }
 
 #[test]

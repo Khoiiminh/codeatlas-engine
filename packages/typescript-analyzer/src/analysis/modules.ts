@@ -7,7 +7,8 @@
 // - unsupported: the module exists but is not scanned source (JSON, CSS, a declaration file, a
 //   file outside the root or in an ignored folder).
 // - not_found: a relative or absolute specifier, or one that matches a `paths` alias, that
-//   leads nowhere.
+//   leads nowhere. A `file:` specifier is never looked up, so it is always not_found, as in
+//   codeatlas-core's resolver.
 
 import { dirname, resolve } from "node:path";
 import ts from "typescript";
@@ -87,9 +88,7 @@ function declarationSource(fileName: string, inventory: Inventory) {
 }
 
 function isPathLike(specifier: string): boolean {
-    return (
-        ts.isExternalModuleNameRelative(specifier) || /^[A-Za-z]:[\\/]/.test(specifier) || specifier.startsWith("file:")
-    );
+    return ts.isExternalModuleNameRelative(specifier) || /^[A-Za-z]:[\\/]/.test(specifier);
 }
 
 function matchesPaths(paths: ts.MapLike<string[]> | undefined, specifier: string): boolean {

@@ -1,10 +1,52 @@
 //! Runs the boundary check against the real workspace via `cargo metadata`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use cargo_metadata::{DependencyKind, MetadataCommand, PackageId};
-use codeatlas_architecture_tests::{Crate, MATRIX, check};
+use codeatlas_architecture_tests::{Crate, MATRIX, check, check_source};
+
+/// Every Rust file below `dir`, tests and build scripts included.
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("a readable folder") {
+        let path = entry.expect("a readable entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn inner_layers_do_no_input_or_output() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for layer in ["domain", "application"] {
+        rust_files(&root.join("crates").join(layer), &mut files);
+    }
+    // At least the files that define the layers, so an empty search cannot pass.
+    for name in ["evidence.rs", "check.rs", "analyze.rs"] {
+        let found = files
+            .iter()
+            .any(|f| f.file_name().is_some_and(|n| n == name));
+        assert!(found, "{name} was not checked");
+    }
+    let violations: Vec<String> = files
+        .iter()
+        .flat_map(|file| {
+            let source = fs::read_to_string(file).expect("readable source");
+            let shown = file.strip_prefix(&root).unwrap_or(file);
+            check_source(&shown.display().to_string(), &source)
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "domain and application code must reach the outside world through ports (ADR-0010):\n  {}",
+        violations.join("\n  ")
+    );
+}
 
 #[test]
 fn crate_graph_matches_dependency_matrix() {

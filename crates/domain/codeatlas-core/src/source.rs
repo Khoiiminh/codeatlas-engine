@@ -447,11 +447,13 @@ mod tests {
         };
         let inv = Inventory::new(
             vec![file("b.ts"), file("a/z.ts"), file("a.ts")],
-            vec![skip("dist")],
+            vec![skip("web/dist"), skip("dist"), skip("out")],
         )
         .unwrap();
         let order: Vec<&str> = inv.files().iter().map(|f| f.path.as_str()).collect();
         assert_eq!(order, ["a.ts", "a/z.ts", "b.ts"]);
+        let skipped: Vec<&str> = inv.skipped().iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(skipped, ["dist", "out", "web/dist"]);
         assert_eq!(
             Inventory::new(vec![file("a.ts"), file("a.ts")], vec![]),
             Err(InventoryError::DuplicatePath(p("a.ts")))
@@ -460,6 +462,45 @@ mod tests {
             Inventory::new(vec![file("dist")], vec![skip("dist")]),
             Err(InventoryError::DuplicatePath(p("dist")))
         );
+    }
+
+    #[test]
+    fn the_default_policy_ignores_exactly_these_folders() {
+        // Written out, so removing or adding a name is a visible decision.
+        let names = [
+            ".cache",
+            ".git",
+            ".hg",
+            ".next",
+            ".nuxt",
+            ".output",
+            ".parcel-cache",
+            ".pnpm-store",
+            ".svelte-kit",
+            ".svn",
+            ".turbo",
+            ".vercel",
+            ".yarn",
+            "bower_components",
+            "build",
+            "coverage",
+            "dist",
+            "jspm_packages",
+            "node_modules",
+            "out",
+            "storybook-static",
+        ];
+        let mut defaults = DEFAULT_IGNORED_DIR_NAMES.to_vec();
+        defaults.sort_unstable();
+        assert_eq!(defaults, names);
+        let policy = IgnorePolicy::default();
+        for name in names {
+            assert!(policy.ignores_dir(&p(name)), "{name}");
+            assert!(
+                policy.ignores_dir(&p(&format!("apps/web/{name}"))),
+                "{name}"
+            );
+        }
     }
 
     #[test]

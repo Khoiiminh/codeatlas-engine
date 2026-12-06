@@ -1,0 +1,236 @@
+{
+  "$comment": "What a person must read before it is merged (ADR-0017). See README.md in this folder.",
+  "reviewers": ["Khoiiminh"],
+  "areas": [
+    {
+      "id": "merge-rules",
+      "title": "CI, branch rules and permissions",
+      "why": "These files decide what can be merged and what the checks prove. A mistake here can turn any other check off without a red cross anywhere.",
+      "check": [
+        "Does every required check still run its real commands? Look for removed steps, `if:`, `continue-on-error`, `|| true` and narrower triggers or filters. GitHub counts a skipped job as passed.",
+        "Does any job gain a permission, a secret, or a trigger that runs with the base repository's rights (`pull_request_target`, `workflow_run`)? Could text from a pull request reach a shell command?",
+        "Is every action pinned to a full commit of a publisher we trust?",
+        "Does any other job use the name of a required check, such as `critical-review` or `ci-ok`? GitHub requires a check only by its name.",
+        "In `rules.json`: is anything removed from an area, moved to `ordinary`, or left out of `branchRules`, or is anyone new in `reviewers`? Is that right?",
+        "Does a change to `gate.mjs` or its tests weaken what a thread stands for, who may resolve it, or any check? These files decide what you are asked to review.",
+        "Does `CODEOWNERS` lose an owner? Can a newer run now cancel `critical-review` halfway (`concurrency`)?",
+        "Can a `.gitattributes` line hide a file's changes from reviewers (`linguist-generated`, `-diff`)?"
+      ],
+      "paths": ["/.github/", ".gitattributes"]
+    },
+    {
+      "id": "dependencies",
+      "title": "Dependencies and toolchains",
+      "why": "Third-party code runs on your computer and in CI, and ships to users. The scripts and settings in these files also decide what CI runs.",
+      "check": [
+        "Is each new package needed, spelled correctly and from a source you trust?",
+        "Does the lockfile change only what the manifests explain? Watch for new sources and install scripts.",
+        "Do the scripts, TypeScript settings and workspace members that CI uses still check everything?",
+        "Does a domain or application crate gain an external dependency (ADR-0010)?"
+      ],
+      "paths": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "/packages/*/tsconfig*.json",
+        "/rust-toolchain.toml",
+        "/.node-version"
+      ]
+    },
+    {
+      "id": "architecture",
+      "title": "Architecture rules and decisions",
+      "why": "These files say which layer may depend on which, and the architecture check enforces them. A decision accepted here shapes everything built later.",
+      "check": [
+        "Is a new dependency between crates really needed, and does it still point inwards?",
+        "Do the matrix in `crates/README.md` and the one in the architecture test still match?",
+        "Does a crate root (`lib.rs`, `main.rs`) drop, replace or redirect a module (`mod`, `#[path]`, `cfg`), export something new, or lose a lint?",
+        "Do you agree with each new or changed decision, and with its stated costs?"
+      ],
+      "paths": ["/crates/README.md", "/tests/architecture/", "/docs/adr/", "/docs/architecture/", "lib.rs", "main.rs"]
+    },
+    {
+      "id": "contracts",
+      "title": "Public contracts",
+      "why": "The VS Code extension and the platform are built against these schemas. A breaking change here breaks them.",
+      "check": [
+        "Can existing consumers still read new data, and can the engine still read old data?",
+        "Does the version change match the kind of change?",
+        "Do the examples and port scenarios still describe what the engine must do?"
+      ],
+      "paths": ["/contracts/", "/packages/contracts/", "/crates/adapters/codeatlas-protocol/src/version.rs"]
+    },
+    {
+      "id": "expected-results",
+      "title": "Golden files and the checks that judge the code",
+      "why": "These files decide what counts as correct. If one changes together with the code, a wrong result can become the expected one.",
+      "check": [
+        "For each changed expectation: is the new answer really right? Work it out from the fixture's source, not from what the engine printed.",
+        "Is a test removed, ignored or skipped, or does it now assert less?",
+        "Does a list of known differences grow? Is each new entry explained?",
+        "In the scoring tool (`scripts/verification`): could a failure that says nothing about the change now count as caught or invalid, or could a check, a control case or a time limit be skipped?",
+        "In the weekend checks (`scripts/weekend-checks`): could an expected value be left out, a problem with the computer count as caught, or a change that was not checked look as if it was? Can anything but the owner's click start them?"
+      ],
+      "paths": [
+        "/tests/fixtures/",
+        "/packages/typescript-analyzer/scripts/",
+        "/scripts/verification/",
+        "/scripts/weekend-checks/"
+      ]
+    },
+    {
+      "id": "existing-tests",
+      "title": "Changes to existing tests",
+      "why": "A weaker test lets mistakes through while CI stays green. New test files are not listed here, because they cannot weaken an old one.",
+      "check": [
+        "Is each removed or changed assertion still checked somewhere?",
+        "Is a test newly ignored, or skipped under some condition?",
+        "Was the expected value changed because the behaviour should change, or only to make the test pass?"
+      ],
+      "paths": ["/crates/*/*/tests/"],
+      "newFiles": "ordinary"
+    },
+    {
+      "id": "verification-evidence",
+      "title": "Records of independent verification",
+      "why": "These files record what independent models checked, what they found and how the results were counted. If they can be changed later, the scores prove nothing.",
+      "check": [
+        "Is every file of an earlier verification unchanged? A correction is a new file that says what was wrong.",
+        "Does the report list every result, including survivors, invalid changes, and findings the author disagrees with?",
+        "Do the scores in the report match the raw results and the recount?",
+        "Is there nothing private in the files? This repository is public."
+      ],
+      "paths": ["/docs/verification/"]
+    },
+    {
+      "id": "core-rules",
+      "title": "Core rules: identity, evidence, graph and use cases",
+      "why": "This is what CodeAtlas promises: stable ids, the right evidence for every relationship, a consistent graph, and exact positions. A mistake here gives users a wrong answer that looks right. In a Rust file, the production code usually ends at `#[cfg(test)]`.",
+      "check": [
+        "Could a relationship be lost, duplicated, given the wrong target or labelled with stronger evidence than it has?",
+        "Can an id change when unrelated code changes, or can two different things share one? Stored snapshots depend on ids.",
+        "Is an error or a skipped file always reported, never silently dropped?",
+        "Could this hide or misrepresent that a result is incomplete, ambiguous, unsupported, failed, truncated or out of date?",
+        "Does a long run still stop when it is cancelled, and is its result the same on any number of threads?",
+        "In the tests inside these files: is anything removed or weakened?"
+      ],
+      "paths": [
+        "/crates/domain/codeatlas-core/src/diagnostic.rs",
+        "/crates/domain/codeatlas-core/src/evidence.rs",
+        "/crates/domain/codeatlas-core/src/resolution.rs",
+        "/crates/domain/codeatlas-core/src/semantic.rs",
+        "/crates/domain/codeatlas-core/src/source.rs",
+        "/crates/domain/codeatlas-core/src/symbol.rs",
+        "/crates/domain/codeatlas-core/src/text.rs",
+        "/crates/domain/codeatlas-graph/src/",
+        "/crates/domain/codeatlas-impact/src/",
+        "/crates/application/codeatlas-application/src/",
+        "/crates/adapters/codeatlas-protocol/src/mapping.rs",
+        "/packages/typescript-analyzer/src/analysis/analyze.ts",
+        "/packages/typescript-analyzer/src/analysis/positions.ts",
+        "/packages/typescript-analyzer/src/analysis/references.ts"
+      ]
+    },
+    {
+      "id": "untrusted-input",
+      "title": "Untrusted repositories and the analyzer process",
+      "why": "CodeAtlas reads code it does not trust and starts another program to analyse it. This code must not follow a path out of the repository, run anything from it, or let it crash or fill the engine.",
+      "check": [
+        "Can a path, symbolic link or file name lead outside the repository?",
+        "Is every size, count and time limit still applied before the content is used?",
+        "Is everything the analyzer process sends checked before it is trusted?",
+        "Is the process always stopped on cancellation, errors and timeouts? Does nothing from the analysed repository choose what is run?"
+      ],
+      "paths": [
+        "/crates/adapters/codeatlas-scanner-fs/src/",
+        "/crates/adapters/codeatlas-semantic-typescript/src/",
+        "/packages/typescript-analyzer/src/main.ts",
+        "/packages/typescript-analyzer/src/protocol/",
+        "/packages/typescript-analyzer/src/analysis/host.ts",
+        "/packages/typescript-analyzer/src/analysis/inventory.ts",
+        "/packages/typescript-analyzer/src/analysis/modules.ts",
+        "/packages/typescript-analyzer/src/analysis/projects.ts",
+        "/packages/typescript-analyzer/src/analysis/worker.ts",
+        "/crates/adapters/codeatlas-parser-treesitter/src/"
+      ]
+    },
+    {
+      "id": "stored-data",
+      "title": "Stored snapshots and migrations",
+      "why": "Users keep this data. A wrong migration or a partial write can lose or damage it, and a later fix cannot always bring it back.",
+      "check": [
+        "Can a migration lose data, and what happens if it stops halfway?",
+        "Is each snapshot saved completely or not at all?",
+        "Is every value passed to SQL as a parameter, never inserted into the text?",
+        "Does reloading run the same graph checks as building?"
+      ],
+      "paths": ["/crates/adapters/codeatlas-storage-sqlite/src/"]
+    },
+    {
+      "id": "local-access",
+      "title": "Who can talk to the engine",
+      "why": "These are the ways into the engine. If another user or program on the computer can use them, it can read the analysed code.",
+      "check": [
+        "Who can connect, and how does the engine know who they are (ADR-0005)?",
+        "Is every request's input checked, including its paths?",
+        "Can a secret or source code reach a log or an error message?"
+      ],
+      "paths": [
+        "/crates/adapters/codeatlas-protocol/src/jsonrpc.rs",
+        "/crates/adapters/codeatlas-runtime/src/",
+        "/crates/entrypoints/*/src/"
+      ]
+    }
+  ],
+  "ordinary": [
+    "README.md",
+    ".gitkeep",
+    "/.editorconfig",
+    "/.gitignore",
+    "/.prettierignore",
+    "/.prettierrc.json",
+    "/crates/domain/codeatlas-core/src/syntax.rs",
+    "/crates/adapters/codeatlas-protocol/src/analysis.rs"
+  ],
+  "optionalJobs": ["benchmark"],
+  "branchRules": {
+    "development": {
+      "rules": ["deletion", "non_fast_forward", "required_linear_history"],
+      "pullRequest": {
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": ["squash", "rebase"]
+      },
+      "strictChecks": true,
+      "checks": [
+        "rust",
+        "architecture",
+        "typescript-analyzer",
+        "contracts",
+        "portability (windows-latest)",
+        "portability (macos-latest)",
+        "ci-ok",
+        "critical-review"
+      ]
+    },
+    "main": {
+      "rules": ["deletion", "non_fast_forward", "required_linear_history"],
+      "pullRequest": {
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": ["squash", "rebase"]
+      },
+      "strictChecks": false,
+      "checks": [
+        "rust",
+        "architecture",
+        "typescript-analyzer",
+        "contracts",
+        "portability (windows-latest)",
+        "portability (macos-latest)",
+        "ci-ok",
+        "critical-review",
+        "source-branch"
+      ]
+    }
+  }
+}

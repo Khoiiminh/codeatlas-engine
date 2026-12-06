@@ -135,7 +135,7 @@ mod tests {
         AnalyzerName, ContentHash, Declaration, DeclarationSite, DeclaredSymbol, Language,
         ModuleReference, ModuleReferenceKind, ModuleSite, ModuleTarget, ParsedSource, Position,
         Range, ReferenceKind, ReferenceTarget, RepoPath, SemanticFacts, SkipReason, SkippedEntry,
-        SourceFile, SymbolKind, SymbolReference, build_symbols,
+        SourceFile, SymbolKind, SymbolReference, SyntaxProblem, SyntaxProblemKind, build_symbols,
     };
 
     use super::*;
@@ -240,6 +240,36 @@ mod tests {
         }
     }
 
+    /// `a.ts` has a syntax error, and `b.ts` cannot be parsed at all.
+    struct BrokenParser;
+
+    impl LanguageParser for BrokenParser {
+        fn analyzer(&self) -> AnalyzerName {
+            Parser.analyzer()
+        }
+
+        fn parse(
+            &self,
+            input: &ParseInput<'_>,
+            _: &ParseLimits,
+            _: &dyn CancellationToken,
+        ) -> Result<ParsedSource, ParseError> {
+            if input.path.as_str() == "b.ts" {
+                return Err(ParseError::Failed("broken grammar".into()));
+            }
+            let problem = SyntaxProblem {
+                range: range(7, 0, 1),
+                kind: SyntaxProblemKind::Unexpected,
+            };
+            Ok(ParsedSource::new(
+                input.path.clone(),
+                input.language,
+                vec![problem],
+                false,
+            ))
+        }
+    }
+
     fn module(specifier: &str, line: u32, target: ModuleTarget) -> ModuleReference {
         ModuleReference {
             kind: ModuleReferenceKind::Import,
@@ -276,6 +306,8 @@ mod tests {
         FailsOn(&'static str),
         /// `a.ts` imports a file the inventory does not have.
         Inconsistent,
+        /// The same, and `b.ts` fails.
+        InconsistentAndFailsOnB,
     }
 
     impl SemanticResolver for Resolver {
@@ -292,11 +324,16 @@ mod tests {
             let mut output = SemanticOutput::default();
             for file in files {
                 let p = file.path.as_str();
+                let fails = match self {
+                    Resolver::FailsOn(failing) => p == *failing,
+                    Resolver::InconsistentAndFailsOnB => p == "b.ts",
+                    _ => false,
+                };
                 match self {
                     Resolver::Unavailable => {
                         return Err(SemanticError::Unavailable("no runtime".into()));
                     }
-                    Resolver::FailsOn(failing) if p == *failing => {
+                    _ if fails => {
                         output.failed.push(SemanticFailure {
                             path: file.path.clone(),
                             reason: SemanticFailureReason::AnalyzerFailed("crashed".into()),
@@ -306,7 +343,11 @@ mod tests {
                     _ => {}
                 }
                 let mut facts = facts_of(p);
-                if matches!(self, Resolver::Inconsistent) && p == "a.ts" {
+                let inconsistent = matches!(
+                    self,
+                    Resolver::Inconsistent | Resolver::InconsistentAndFailsOnB
+                );
+                if inconsistent && p == "a.ts" {
                     facts.modules[0].target = ModuleTarget::File(path("gone.ts"));
                 }
                 output.files.push(ResolvedFile {
@@ -473,6 +514,41 @@ mod tests {
                 .edge("edge:calls:file:a.ts->symbol:b.ts#helper")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn the_diagnostics_of_every_phase_are_kept_in_phase_order() {
+        let repo = Repo {
+            skipped: vec![SkippedEntry {
+                path: path("big.ts"),
+                reason: SkipReason::NotUtf8,
+            }],
+        };
+        let resolver = Resolver::InconsistentAndFailsOnB;
+        let analysis = AnalyzeRepository::new(&repo, &repo, &BrokenParser, &resolver)
+            .execute(
+                Path::new("repo"),
+                &AnalyzeOptions::default(),
+                &RunContext::detached(),
+            )
+            .unwrap();
+        let found: Vec<(String, String)> = analysis
+            .diagnostics
+            .iter()
+            .map(|d| {
+                let location = d.location.as_ref().unwrap();
+                (d.code.to_string(), location.path.to_string())
+            })
+            .collect();
+        let expected = [
+            ("CA0001", "big.ts"),
+            ("CA1001", "a.ts"),
+            ("CA1002", "b.ts"),
+            ("CA2001", "b.ts"),
+            ("CA3001", "a.ts"),
+        ]
+        .map(|(code, path)| (code.to_string(), path.to_string()));
+        assert_eq!(found, expected);
     }
 
     #[test]

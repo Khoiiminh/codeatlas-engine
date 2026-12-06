@@ -88,6 +88,8 @@ Two side findings: on Windows, the first read of freshly written files was about
   - Measured alternately with the merged ENG-04 code, because the development machine ran about 2.5 times slower than for ENG-04 (the ENG-04 code itself took 22.4 to 22.7 s for scan, parse and semantic pass, against 8.56 s then): the graph build takes 1.20 to 1.26 s, parsing with module sites 1.35 to 1.37 s on 20 threads against 1.27 to 1.31 s, the semantic pass is unchanged, and the full analysis takes 25.2 to 26.5 s, within the 30 s budget on the slowed machine.
 - RT-02: the runtime maps `Progress` to `$/progress` notifications and `$/cancelRequest` to a `CancelFlag`, and checks the 1 s cancellation budget end to end.
 
+- Refined 2026-11-29 by [ADR-0017](0017-independent-verification-and-critical-review.md): decision 7 let a test skip on a developer's machine when Node was missing. Now it fails there too, unless `CODEATLAS_SKIP_NODE_TESTS=1` is set, which CI ignores. The stall test uses 4 s instead of 0.5 s, because it failed in some parallel runs, and the cancellation test also covers an analyzer that keeps sending messages.
+
 ## Related records
 
 - [ADR-0015](0015-typescript-semantic-analysis.md) (the semantic pass), [ADR-0016](0016-unified-graph-and-evidence-precedence.md) (the graph build), [ADR-0005](0005-inter-process-communication.md) (progress and cancellation on the wire), [ADR-0010](0010-engine-clean-architecture-layering.md) (layers and ports), [ADR-0004](0004-hybrid-analysis-engine.md) (analysis pipeline)

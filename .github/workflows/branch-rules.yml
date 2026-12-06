@@ -1,0 +1,43 @@
+# Branch rules (ADR-0017): notices when the protection of `main` and `development` gets weaker.
+#
+# Branch rules are GitHub settings, not files, so no pull request shows a change to them. This
+# compares them with `branchRules` in .github/critical-review/rules.json every day and after each
+# promotion, and checks that `main` holds only commits of `development` (ADR-0013 decision 2). A
+# failed run emails the person who last changed this schedule. `critical-review` makes the same
+# comparison on every pull request. Neither can see who may bypass the rules: GitHub shows that
+# only to administrators, so the owner checks it by hand (README.md in .github/critical-review).
+name: Branch rules
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-rules:
+    name: branch-rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The live branch rules are at least as strict as rules.json
+        run: node .github/critical-review/gate.mjs branch-rules
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: main holds only commits of development
+        if: always()
+        run: |
+          if git merge-base --is-ancestor origin/main origin/development; then
+            echo "OK: every commit of main is in development"
+          else
+            echo "::error title=Split history::main has a commit that development does not (ADR-0013 decision 2)."
+            exit 1
+          fi

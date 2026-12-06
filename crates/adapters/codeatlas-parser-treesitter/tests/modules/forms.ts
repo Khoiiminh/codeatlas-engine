@@ -21,4 +21,5 @@ namespace Inside {
 }
 declare module "ambient" {
     import m from "./in-ambient-module";
+    let n: import("./in-ambient-type").N;
 }

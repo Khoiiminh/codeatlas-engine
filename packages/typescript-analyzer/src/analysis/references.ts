@@ -73,9 +73,11 @@ export class ReferenceAnalyzer {
                 const declaration = current.declarations?.[0];
                 if (declaration && this.isAmbiguousAlias(declaration)) return { unresolved: "ambiguous" };
                 const next = this.checker.getImmediateAliasedSymbol(current);
-                if (!next || !next.declarations || next.declarations.length === 0) {
+                if (!next) {
                     return { unresolved: declaration ? this.missingAliasReason(declaration) : "drop" };
                 }
+                // `next` can exist without a declaration, like a property of a mapped type. Then
+                // it is no project symbol, but it is not missing either.
                 current = next;
                 continue;
             }

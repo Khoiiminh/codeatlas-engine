@@ -6,7 +6,7 @@
 //! and the external modules must be exactly `externalModules`.
 //!
 //! The analyzer needs Node and `npm ci` in `packages/typescript-analyzer`. Without them the
-//! test skips on a developer's machine and fails in CI (ADR-0014 decision 7).
+//! test fails, unless CODEATLAS_SKIP_NODE_TESTS=1 skips it outside CI (ADR-0017).
 
 mod golden_support;
 mod semantic_support;

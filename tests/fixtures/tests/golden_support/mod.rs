@@ -29,7 +29,13 @@ pub fn fixtures() -> Vec<(String, Value, PathBuf)> {
         })
         .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
-    assert!(!found.is_empty(), "no fixtures");
+    // These must exist. A new fixture is compared without a change here.
+    for name in ["monorepo", "synchrostream"] {
+        assert!(
+            found.iter().any(|f| f.0 == name),
+            "the fixture {name} is gone"
+        );
+    }
     found
 }
 

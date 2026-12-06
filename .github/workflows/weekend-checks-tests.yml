@@ -1,0 +1,39 @@
+# The tests of the tool for the weekend checks (scripts/weekend-checks). They use small made-up
+# projects and never run the weekend checks, which only the owner can start.
+#
+# They are not in ci.yml. The scoring tool knows every command in that file, and refuses to run if
+# there is a new one (scripts/verification/engine.mjs). Its code must not change, because then its
+# trial and its review would be out of date. So this check is not required: nothing stops a merge
+# when it fails, until the owner adds `weekend-checks-tests` to the branch rules.
+name: Weekend checks tests
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+permissions:
+  contents: read
+
+# As in ci.yml: only a newer push to the same pull request cancels a run.
+concurrency:
+  group: weekend-checks-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Linux is the system that the weekend checks run on. One test builds a small Rust project.
+  weekend-checks-tests:
+    name: weekend-checks-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Tests of the tool for the weekend checks
+        run: node --test scripts/weekend-checks/weekend.test.mjs

@@ -85,6 +85,7 @@ pub struct ScanOptions {
     /// Extra folders to skip, relative to the root.
     pub ignore_dir_paths: Vec<RepoPath>,
     /// Default folder names to scan after all (for example `build` when it holds real source).
+    /// A name that is also in `ignore_dir_names` is still skipped.
     pub include_dir_names: Vec<String>,
     /// Overrides [`DEFAULT_MAX_FILE_BYTES`].
     pub max_file_bytes: Option<u64>,
@@ -170,7 +171,8 @@ mod tests {
             .unwrap();
         let request = scanner.take().unwrap();
         assert_eq!(request.root, PathBuf::from("repo"));
-        assert_eq!(request.max_file_bytes, DEFAULT_MAX_FILE_BYTES);
+        // The documented default, 2 MiB, written out.
+        assert_eq!(request.max_file_bytes, 2 * 1024 * 1024);
         assert_eq!(request.policy, IgnorePolicy::default());
     }
 
@@ -190,8 +192,25 @@ mod tests {
         assert_eq!(request.max_file_bytes, 10);
         assert!(request.policy.ignores_dir(&p("src/generated")));
         assert!(request.policy.ignores_dir(&p("legacy/vendor")));
+        // Only that folder, not every folder with its name.
+        assert!(!request.policy.ignores_dir(&p("vendor")));
+        assert!(!request.policy.ignores_dir(&p("src/vendor")));
         assert!(!request.policy.ignores_dir(&p("build")));
         assert!(request.policy.ignores_dir(&p("node_modules")));
+    }
+
+    #[test]
+    fn a_folder_both_included_and_ignored_is_ignored() {
+        let scanner = Recorder::default();
+        let options = ScanOptions {
+            ignore_dir_names: vec!["build".into()],
+            include_dir_names: vec!["build".into()],
+            ..ScanOptions::default()
+        };
+        ScanRepository::new(&scanner)
+            .execute(PathBuf::from("repo"), &options, &RunContext::detached())
+            .unwrap();
+        assert!(scanner.take().unwrap().policy.ignores_dir(&p("build")));
     }
 
     #[test]

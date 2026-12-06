@@ -1,34 +1,90 @@
-# Code owners for the files that define this repository's rules (ADR-0009).
+# Code owners: the files a person must review (ADR-0013 decision 4, ADR-0017).
 #
-# Everything else has no owner, so ordinary changes need no extra review. Once the repository
-# moves to an organization with a second maintainer, replace @Khoiiminh with the core team
-# (for example @codeatlas/core) and turn on "Require review from Code Owners" in both rulesets.
-# Until then GitHub only requests a review; nothing is blocked.
+# These are the patterns of .github/critical-review/rules.json, plus the formatting settings. The
+# `architecture` check fails when a critical file has no owner here, so change both together.
+#
+# With one maintainer, GitHub asks nobody for a review: authors cannot review their own pull
+# requests. The review threads that the required check `critical-review` opens do that job today.
+# When a second maintainer joins, replace @Khoiiminh with the core team (for example
+# @codeatlas/core) and turn on these settings in both rulesets: one required approval, "Require
+# review from Code Owners", "Dismiss stale pull request approvals when new commits are pushed" and
+# "Require approval of the most recent reviewable push".
 
-# CI, branch policy and this file
-/.github/                                   @Khoiiminh
+# CI, branch rules and permissions
+/.github/                                                 @Khoiiminh
+.gitattributes                                            @Khoiiminh
 
-# Toolchains and formatting
-/rust-toolchain.toml                        @Khoiiminh
-/.node-version                              @Khoiiminh
-/.editorconfig                              @Khoiiminh
-/.prettierrc.json                           @Khoiiminh
-/.prettierignore                            @Khoiiminh
-/.gitattributes                             @Khoiiminh
-/Cargo.toml                                 @Khoiiminh
+# Dependencies and toolchains
+Cargo.toml                                                @Khoiiminh
+Cargo.lock                                                @Khoiiminh
+package.json                                              @Khoiiminh
+package-lock.json                                         @Khoiiminh
+/packages/*/tsconfig*.json                                @Khoiiminh
+/rust-toolchain.toml                                      @Khoiiminh
+/.node-version                                            @Khoiiminh
 
-# Architecture rules (ADR-0010): dependency matrix and boundary checks
-/crates/README.md                           @Khoiiminh
-/tests/architecture/                        @Khoiiminh
+# Architecture rules and decisions
+/crates/README.md                                         @Khoiiminh
+/tests/architecture/                                      @Khoiiminh
+/docs/adr/                                                @Khoiiminh
+/docs/architecture/                                       @Khoiiminh
+lib.rs                                                    @Khoiiminh
+main.rs                                                   @Khoiiminh
 
-# Contracts (ADR-0009): canonical schemas and port fixtures, and the package generator
-/contracts/                                 @Khoiiminh
-/packages/contracts/scripts/                @Khoiiminh
+# Public contracts
+/contracts/                                               @Khoiiminh
+/packages/contracts/                                      @Khoiiminh
+/crates/adapters/codeatlas-protocol/src/version.rs        @Khoiiminh
 
-# Golden fixtures and their compiler cross-check
-/tests/fixtures/                            @Khoiiminh
-/packages/typescript-analyzer/scripts/      @Khoiiminh
+# Golden files and the checks that judge the code
+/tests/fixtures/                                          @Khoiiminh
+/packages/typescript-analyzer/scripts/                    @Khoiiminh
+/scripts/verification/                                    @Khoiiminh
+/scripts/weekend-checks/                                  @Khoiiminh
 
-# Decisions and architecture documentation
-/docs/adr/                                  @Khoiiminh
-/docs/architecture/                         @Khoiiminh
+# Changes to existing tests
+/crates/*/*/tests/                                        @Khoiiminh
+
+# Records of independent verification
+/docs/verification/                                       @Khoiiminh
+
+# Core rules: identity, evidence, graph and use cases
+/crates/domain/codeatlas-core/src/diagnostic.rs           @Khoiiminh
+/crates/domain/codeatlas-core/src/evidence.rs             @Khoiiminh
+/crates/domain/codeatlas-core/src/resolution.rs           @Khoiiminh
+/crates/domain/codeatlas-core/src/semantic.rs             @Khoiiminh
+/crates/domain/codeatlas-core/src/source.rs               @Khoiiminh
+/crates/domain/codeatlas-core/src/symbol.rs               @Khoiiminh
+/crates/domain/codeatlas-core/src/text.rs                 @Khoiiminh
+/crates/domain/codeatlas-graph/src/                       @Khoiiminh
+/crates/domain/codeatlas-impact/src/                      @Khoiiminh
+/crates/application/codeatlas-application/src/            @Khoiiminh
+/crates/adapters/codeatlas-protocol/src/mapping.rs        @Khoiiminh
+/packages/typescript-analyzer/src/analysis/analyze.ts     @Khoiiminh
+/packages/typescript-analyzer/src/analysis/positions.ts   @Khoiiminh
+/packages/typescript-analyzer/src/analysis/references.ts  @Khoiiminh
+
+# Untrusted repositories and the analyzer process
+/crates/adapters/codeatlas-scanner-fs/src/                @Khoiiminh
+/crates/adapters/codeatlas-semantic-typescript/src/       @Khoiiminh
+/packages/typescript-analyzer/src/main.ts                 @Khoiiminh
+/packages/typescript-analyzer/src/protocol/               @Khoiiminh
+/packages/typescript-analyzer/src/analysis/host.ts        @Khoiiminh
+/packages/typescript-analyzer/src/analysis/inventory.ts   @Khoiiminh
+/packages/typescript-analyzer/src/analysis/modules.ts     @Khoiiminh
+/packages/typescript-analyzer/src/analysis/projects.ts    @Khoiiminh
+/packages/typescript-analyzer/src/analysis/worker.ts      @Khoiiminh
+/crates/adapters/codeatlas-parser-treesitter/src/         @Khoiiminh
+
+# Stored snapshots and migrations
+/crates/adapters/codeatlas-storage-sqlite/src/            @Khoiiminh
+
+# Who can talk to the engine
+/crates/adapters/codeatlas-protocol/src/jsonrpc.rs        @Khoiiminh
+/crates/adapters/codeatlas-runtime/src/                   @Khoiiminh
+/crates/entrypoints/*/src/                                @Khoiiminh
+
+# Formatting
+/.editorconfig                                            @Khoiiminh
+/.prettierrc.json                                         @Khoiiminh
+/.prettierignore                                          @Khoiiminh

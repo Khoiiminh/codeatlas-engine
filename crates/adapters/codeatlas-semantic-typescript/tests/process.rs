@@ -49,6 +49,17 @@ fn resolve(resolver: &TypeScriptResolver) -> Result<SemanticOutput, SemanticErro
 
 const HELLO: &str = "send({ type: \"hello\", protocol: 1 });";
 
+/// A stall timeout for tests. It also covers starting Node, so it must be long enough for a busy
+/// machine: with 0.5 s, this test failed in some parallel runs (ADR-0017).
+const STALL: Duration = Duration::from_secs(4);
+
+fn impatient(resolver: TypeScriptResolver) -> TypeScriptResolver {
+    resolver.with_settings(AnalyzerSettings {
+        stall_timeout: STALL,
+        ..AnalyzerSettings::default()
+    })
+}
+
 fn failed_with(output: &SemanticOutput, needle: &str) -> Vec<String> {
     output
         .failed
@@ -176,33 +187,84 @@ fn a_stuck_analyzer_is_stopped_after_the_stall_timeout() {
         &dir,
         &format!("{HELLO} file(\"a.ts\"); setInterval(() => {{}}, 1000);"),
     );
-    let resolver = resolver(&node, &script).with_settings(AnalyzerSettings {
-        stall_timeout: Duration::from_millis(500),
-        ..AnalyzerSettings::default()
-    });
+    let resolver = impatient(resolver(&node, &script));
     let started = Instant::now();
     let output = resolve(&resolver).unwrap();
     assert_eq!(
-        failed_with(&output, "made no progress for 0.5 s"),
+        failed_with(&output, "made no progress for 4 s"),
         ["b.ts", "c.ts"]
     );
     let elapsed = started.elapsed();
     assert!(
-        elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(20),
+        elapsed >= STALL && elapsed < STALL + Duration::from_secs(20),
         "{elapsed:?}"
     );
 }
 
 #[test]
-fn cancellation_kills_the_analyzer_within_the_budget() {
+fn an_analyzer_that_keeps_reporting_is_never_stalled() {
     let Some(node) = node() else { return };
     let dir = tempfile::tempdir().unwrap();
-    // The fake appends to a file every 20 ms for as long as it lives.
+    // It works for longer than the stall timeout, but is never silent for that long.
+    let script = fake(
+        &dir,
+        &format!(
+            "{HELLO}
+             for (let i = 0; i < 14; i++) {{
+                 send({{ type: \"project\", config: null, files: 3 }});
+                 await new Promise((resolve) => setTimeout(resolve, 400));
+             }}
+             for (const path of request.files) file(path);
+             send({{ type: \"done\", peakRssBytes: 1 }});"
+        ),
+    );
+    let started = Instant::now();
+    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    assert!(started.elapsed() > STALL, "{:?}", started.elapsed());
+    assert!(output.failed.is_empty(), "{:?}", output.failed);
+    assert_eq!(output.files.len(), 3);
+}
+
+#[test]
+fn a_run_cancelled_before_it_starts_starts_no_process() {
+    // Starting this runtime would fail, and the error would be `Unavailable`.
+    let resolver = TypeScriptResolver::new(AnalyzerCommand::node(
+        "codeatlas-no-such-runtime",
+        "main.ts",
+    ));
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let run = RunContext::new(&flag, &NoProgress);
+    let result = resolver.resolve(Path::new("."), &sources(&["a.ts"]), &run);
+    assert_eq!(result, Err(SemanticError::Cancelled));
+}
+
+#[test]
+fn cancellation_kills_a_silent_analyzer_within_the_budget() {
+    cancellation_kills("setInterval(beat, 20);");
+}
+
+#[test]
+fn cancellation_kills_an_analyzer_that_keeps_reporting_within_the_budget() {
+    // A message every few milliseconds, so the adapter never waits for one.
+    cancellation_kills("setInterval(() => { beat(); file(\"a.ts\"); }, 5);");
+}
+
+/// Cancels a fake analyzer that runs `body`. It calls `beat` for as long as it lives, which
+/// appends to a file. It ends by itself after 20 s, so if cancelling does not work, the test
+/// fails instead of waiting for ever.
+fn cancellation_kills(body: &str) {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
     let beat = dir.path().join("beat.txt");
     let script = fake(
         &dir,
         &format!(
-            "{HELLO} const fs = await import(\"node:fs\"); setInterval(() => fs.appendFileSync({:?}, \"x\"), 20);",
+            "{HELLO}
+             const fs = await import(\"node:fs\");
+             const beat = () => fs.appendFileSync({:?}, \"x\");
+             setTimeout(() => process.exit(0), 20000);
+             {body}",
             beat.to_str().unwrap()
         ),
     );
@@ -225,7 +287,9 @@ fn cancellation_kills_the_analyzer_within_the_budget() {
         let (result, returned_at) = worker.join().unwrap();
         (result, returned_at - cancelled_at)
     });
-    assert_eq!(result, Err(SemanticError::Cancelled));
+    // Only the number of files: an uncancelled run can report thousands of them.
+    let outcome = result.map(|output| output.files.len());
+    assert_eq!(outcome, Err(SemanticError::Cancelled), "after {latency:?}");
     // ADR-0014: cancellation takes effect within 1 s.
     assert!(latency < Duration::from_secs(1), "{latency:?}");
     // The process is gone: the heartbeat stops.

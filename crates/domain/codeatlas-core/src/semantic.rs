@@ -478,6 +478,10 @@ mod tests {
         let table = table();
         let at =
             |line, character| table.enclosing(&path("room.ts"), Position::new(line, character));
+        // The start is inclusive.
+        assert_eq!(at(0, 0), Some(&id("Room")));
+        assert_eq!(at(1, 0), Some(&id("Room.open")));
+        assert_eq!(at(11, 0), Some(&id("start")));
         assert_eq!(at(2, 4), Some(&id("Room.open")));
         assert_eq!(at(6, 0), Some(&id("Room.join")));
         // Between the two methods, inside the class.
@@ -515,6 +519,50 @@ mod tests {
             table.declared_at(&path("other.ts"), Position::new(0, 6)),
             Some(&SymbolId::new(&path("other.ts"), "helper"))
         );
+    }
+
+    #[test]
+    fn the_first_symbol_wins_a_name_position_that_two_share() {
+        let symbol = |name| {
+            build_symbols(
+                &path("room.ts"),
+                vec![decl(name, SymbolKind::Class, 0, 1)],
+                &BTreeSet::new(),
+            )
+        };
+        let (a, b) = (symbol("A"), symbol("B"));
+        for (first, second, wins) in [(&a, &b, "A"), (&b, &a, "B")] {
+            let table = SymbolTable::new(first.iter().chain(second));
+            assert_eq!(
+                table.declared_at(&path("room.ts"), Position::new(0, 6)),
+                Some(&id(wins))
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_reaches_its_first_declaration_that_is_a_symbol() {
+        let helper = SymbolId::new(&path("other.ts"), "helper");
+        let no_symbol = || site("room.ts", 2, 0);
+        for (sites, want) in [
+            (
+                vec![site("room.ts", 5, 6), site("other.ts", 0, 6)],
+                id("Room.join"),
+            ),
+            (
+                vec![site("other.ts", 0, 6), site("room.ts", 5, 6)],
+                helper.clone(),
+            ),
+            (vec![no_symbol(), site("other.ts", 0, 6)], helper),
+        ] {
+            let facts = SemanticFacts {
+                modules: vec![],
+                references: vec![call(12, sites)],
+            };
+            let found = link(&path("room.ts"), &facts, &table(), &typescript());
+            let targets: Vec<&RelationTarget> = found.iter().map(|r| &r.target).collect();
+            assert_eq!(targets, [&RelationTarget::Resolved(Endpoint::Symbol(want))]);
+        }
     }
 
     fn site(p: &str, line: u32, character: u32) -> DeclarationSite {

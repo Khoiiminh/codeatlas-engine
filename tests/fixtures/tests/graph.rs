@@ -12,10 +12,11 @@
 //! - the analysis has no diagnostics, every invariant holds, and the graph does not depend on
 //!   the number of threads;
 //! - mapped to the contract (`codeatlas-protocol`), every node and edge is valid against the
-//!   schema.
+//!   schema, and says what the golden file says. A wrong value can be valid, so this does not
+//!   compare the wire data with the engine's own graph.
 //!
 //! The analyzer needs Node and `npm ci` in `packages/typescript-analyzer`. Without them the
-//! tests skip on a developer's machine and fail in CI (ADR-0014 decision 7).
+//! tests fail, unless CODEATLAS_SKIP_NODE_TESTS=1 skips them outside CI (ADR-0017).
 
 mod golden_support;
 mod semantic_support;
@@ -213,7 +214,197 @@ fn every_fixture_becomes_exactly_its_golden_graph() {
         // The graph does not depend on the number of threads.
         assert_eq!(&full_analysis(&root, &resolver, 1).graph, graph, "[{name}]");
     }
-    assert!(sites_compared >= 96, "compared only {sites_compared} sites");
+    // The golden files of `synchrostream` (89 edges, 7 unresolved) and `monorepo` (27 and 1).
+    assert!(
+        sites_compared >= 124,
+        "compared only {sites_compared} sites"
+    );
+}
+
+/// The wire value `at`, for example `/location/path`.
+fn text<'a>(item: &'a Value, at: &str) -> &'a str {
+    item.pointer(at)
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("no text at {at} in {item}"))
+}
+
+fn number(item: &Value, at: &str) -> u32 {
+    let value = item.pointer(at).and_then(Value::as_u64);
+    value.unwrap_or_else(|| panic!("no number at {at} in {item}")) as u32
+}
+
+#[test]
+fn the_wire_data_says_exactly_what_the_golden_file_says() {
+    let Some(resolver) = analyzer() else { return };
+    for (name, expected, root) in fixtures() {
+        let graph = full_analysis(&root, &resolver, 4).graph;
+        let (nodes, edges) = codeatlas_protocol::mapping::graph(&graph);
+        let nodes = serde_json::to_value(nodes).unwrap();
+        let edges = serde_json::to_value(edges).unwrap();
+        let languages: BTreeMap<&str, &str> = expected["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (text(f, "/path"), text(f, "/language")))
+            .collect();
+
+        // Nodes, rebuilt from the golden lists.
+        let mut want: Vec<String> = languages
+            .iter()
+            .map(|(path, language)| {
+                let name = path.rsplit('/').next().unwrap();
+                format!("file:{path} file {name} {language} in {path}")
+            })
+            .collect();
+        want.extend(
+            strings(&expected["externalModules"])
+                .iter()
+                .map(|e| format!("external:{e} external_module {e}")),
+        );
+        let golden_symbols = expected["symbols"].as_array().unwrap();
+        want.extend(golden_symbols.iter().map(|s| {
+            let (id, path) = (text(s, "/id"), text(s, "/path"));
+            let qualified = id.split_once('#').unwrap().1;
+            format!(
+                "{id} {} {} {} in {path} as {qualified} exported={}",
+                text(s, "/kind"),
+                text(s, "/name"),
+                languages[path],
+                s["exported"]
+            )
+        }));
+        let got: Vec<String> = nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                let mut line = format!(
+                    "{} {} {}",
+                    text(n, "/id"),
+                    text(n, "/kind"),
+                    text(n, "/name")
+                );
+                if n.get("language").is_some() {
+                    line += &format!(" {} in {}", text(n, "/language"), text(n, "/location/path"));
+                }
+                if n.get("qualifiedName").is_some() {
+                    line += &format!(
+                        " as {} exported={}",
+                        text(n, "/qualifiedName"),
+                        n["exported"]
+                    );
+                }
+                line
+            })
+            .collect();
+        let (missing, extra) = differences(&want, &got);
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "[{name}] nodes\n  missing: {missing:#?}\n  extra: {extra:#?}"
+        );
+
+        // Where they are: a file as a whole, and a symbol around its golden line.
+        let lines: BTreeMap<&str, u32> = golden_symbols
+            .iter()
+            .map(|s| (text(s, "/id"), number(s, "/line")))
+            .collect();
+        for node in nodes.as_array().unwrap() {
+            let id = text(node, "/id");
+            let span = |at: &str| number(node, &format!("/location/range/{at}"));
+            if let Some(line) = lines.get(id) {
+                let declared = span("start/line") + 1..=span("end/line") + 1;
+                assert!(
+                    declared.contains(line),
+                    "[{name}] {id}: line {line} not in {declared:?}"
+                );
+            } else if let Some(path) = id.strip_prefix("file:") {
+                let source = std::fs::read_to_string(root.join(path)).unwrap();
+                let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
+                let last = source.rsplit('\n').next().unwrap();
+                let end = (
+                    source.matches('\n').count() as u32,
+                    last.encode_utf16().count() as u32,
+                );
+                assert_eq!(
+                    (span("start/line"), span("start/character")),
+                    (0, 0),
+                    "{id}"
+                );
+                assert_eq!(
+                    (span("end/line"), span("end/character")),
+                    end,
+                    "[{name}] {id}"
+                );
+                assert_eq!(text(node, "/contentHash").len(), 64, "{id}");
+            }
+        }
+
+        // Every piece of evidence, by analyser, as a golden line.
+        let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for edge in edges.as_array().unwrap() {
+            let (kind, source) = (text(edge, "/kind"), text(edge, "/source"));
+            assert_eq!(text(edge, "/id").split(':').nth(1), Some(kind));
+            for evidence in edge["evidence"].as_array().unwrap() {
+                let by = format!(
+                    "{}/{}",
+                    text(evidence, "/kind"),
+                    text(evidence, "/analyzer")
+                );
+                let path = text(evidence, "/location/path");
+                let line = number(evidence, "/location/range/start/line") + 1;
+                let type_only = match evidence.get("detail").and_then(Value::as_str) {
+                    None => false,
+                    Some("Type-only: erased at run time.") => true,
+                    Some(other) => panic!("[{name}] unexpected detail {other:?}"),
+                };
+                let key = if text(edge, "/resolution") == "resolved" {
+                    assert!(edge.get("unresolved").is_none());
+                    let target = text(edge, "/target");
+                    if kind == "contains" {
+                        format!("contains {source} -> {target} in {path}")
+                    } else {
+                        resolved_key(kind, source, target, path, line, type_only)
+                    }
+                } else {
+                    assert!(edge.get("target").is_none());
+                    let specifier = text(edge, "/unresolved/specifier");
+                    let reason = text(edge, "/unresolved/reason");
+                    unresolved_key(kind, source, specifier, reason, path, line)
+                };
+                found.entry(by).or_default().push(key);
+            }
+        }
+        let compiler: Vec<String> = golden_keys(&expected).into_iter().map(|(k, _)| k).collect();
+        let mut parser: Vec<String> = compiler
+            .iter()
+            .filter(|k| k.starts_with("imports ") || k.starts_with("exports "))
+            .cloned()
+            .collect();
+        parser.extend(golden_symbols.iter().map(|s| {
+            let (id, path) = (text(s, "/id"), text(s, "/path"));
+            let file = format!("file:{path}");
+            let owner = s
+                .get("parent")
+                .map_or(file.as_str(), |p| p.as_str().unwrap());
+            format!("contains {owner} -> {id} in {path}")
+        }));
+        let analysers: Vec<&str> = found.keys().map(String::as_str).collect();
+        assert_eq!(
+            analysers,
+            ["semantic/typescript", "syntactic/tree-sitter"],
+            "[{name}]"
+        );
+        for (by, want) in [
+            ("semantic/typescript", compiler),
+            ("syntactic/tree-sitter", parser),
+        ] {
+            let (missing, extra) = differences(&want, &found[by]);
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "[{name}] {by}\n  missing: {missing:#?}\n  extra: {extra:#?}"
+            );
+        }
+    }
 }
 
 #[test]

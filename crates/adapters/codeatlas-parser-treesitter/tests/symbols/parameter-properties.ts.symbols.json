@@ -1,0 +1,115 @@
+{
+  "symbols": [
+    {
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "0:6-0:10",
+          "range": "0:0-2:1"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Base",
+      "kind": "class",
+      "name": "Base"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "1:26-1:27",
+          "range": "1:16-1:35"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Base.e",
+      "kind": "property",
+      "name": "e",
+      "parent": "symbol:parameter-properties.ts#Base"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "3:6-3:10",
+          "range": "3:0-14:1"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each",
+      "kind": "class",
+      "name": "Each"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "5:15-5:16",
+          "range": "5:8-5:24"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each.a",
+      "kind": "property",
+      "name": "a",
+      "parent": "symbol:parameter-properties.ts#Each"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "6:16-6:17",
+          "range": "6:8-6:25"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each.b",
+      "kind": "property",
+      "name": "b",
+      "parent": "symbol:parameter-properties.ts#Each"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "7:18-7:19",
+          "range": "7:8-7:27"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each.c",
+      "kind": "property",
+      "name": "c",
+      "parent": "symbol:parameter-properties.ts#Each"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "8:17-8:18",
+          "range": "8:8-8:26"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each.d",
+      "kind": "property",
+      "name": "d",
+      "parent": "symbol:parameter-properties.ts#Each"
+    },
+    {
+      "declarations": [
+        {
+          "kind": "property",
+          "name": "9:17-9:18",
+          "range": "9:8-9:26"
+        }
+      ],
+      "exported": false,
+      "id": "symbol:parameter-properties.ts#Each.e",
+      "kind": "property",
+      "name": "e",
+      "parent": "symbol:parameter-properties.ts#Each"
+    }
+  ],
+  "truncated": null
+}

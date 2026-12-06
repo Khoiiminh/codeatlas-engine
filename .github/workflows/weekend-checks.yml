@@ -1,0 +1,145 @@
+# Weekend checks (ADR-0017 decision 1.7): change every expected result, one at a time, and record
+# which checks notice it. How to start them, and what each result means, is in
+# scripts/weekend-checks/README.md.
+#
+# Only the owner may start them (decision 1.8), by hand: Actions > Weekend checks > Run workflow.
+# There is no other trigger, and there must never be one. Anyone who can write to this repository
+# can press that button, so the first job fails unless the owner's account did. Neither that job
+# nor GitHub can tell whether a person or a program used the account. Someone who can write could
+# also change this file on another branch and start it there.
+#
+# The whole run may take 1 hour. GitHub has no limit for a whole run, so no part starts a change
+# after the time that the first job sets. The limits of the jobs stop anything that hangs. Their
+# sum is less than an hour, but it leaves out the time a job waits for a computer. If the run is
+# not finished after an hour, cancel it. What was not checked is reported, never passed.
+#
+# No cache of earlier builds is used, so the programs that judge the changes come from this commit.
+name: Weekend checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two runs at once. Starting another one does not stop the first.
+concurrency:
+  group: weekend-checks
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      stop-at: ${{ steps.clock.outputs.stop-at }}
+    steps:
+      - name: Only the owner can start this
+        run: |
+          # The account that started the run, and the one that started it again, if anyone did.
+          for account in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            if [ "$account" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo "::error title=Not allowed::Only the owner can start the weekend checks."
+              exit 1
+            fi
+          done
+      - name: Set the time when no new change may start
+        id: clock
+        run: echo "stop-at=$(date -u -d '+45 minutes' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  # Each part makes its own copy, builds it, proves that the checks work, and then changes its own
+  # share of the expected results. If a part has a harness error, GitHub stops the others
+  # (`fail-fast`). They still upload what they have.
+  change:
+    name: change (${{ matrix.part }})
+    needs: start
+    strategy:
+      fail-fast: true
+      matrix:
+        # One number for each part, up to PARTS below.
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: There is time left
+        env:
+          STOP_AT: ${{ needs.start.outputs.stop-at }}
+        run: |
+          if [ "$(date -u +%s)" -ge "$(date -u -d "$STOP_AT" +%s)" ]; then
+            echo "::error title=Too late::This part had to wait too long for a computer. Its changes are not checked."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        timeout-minutes: 5
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Install the TypeScript analyzer
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts
+        working-directory: packages/typescript-analyzer
+      # The checks have no network. Everything that they build with is downloaded here.
+      - name: Download the Rust packages
+        timeout-minutes: 5
+        run: cargo fetch --locked
+      # Node takes the place of the shell, so it also gets GitHub's signal to stop.
+      - name: Change this part's expected results, one at a time
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: 12
+          STOP_AT: ${{ needs.start.outputs.stop-at }}
+        run: |
+          exec node scripts/weekend-checks/weekend.mjs check \
+            --work "$RUNNER_TEMP/weekend" --part "$PART" --parts "$PARTS" --stop-at "$STOP_AT"
+      - name: Keep the results and everything that the programs wrote
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekend-${{ github.run_attempt }}-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/weekend/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  # Counts again from the single results, also when a part failed or is missing. It is green only
+  # if every change was checked and noticed. Red means that a person must look at the report. It
+  # says nothing about what the report means.
+  count:
+    name: count
+    needs: [start, change]
+    if: always() && needs.start.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: weekend-${{ github.run_attempt }}-part-*
+          path: ${{ runner.temp }}/parts
+      - name: Count the results
+        run: |
+          mkdir -p "$RUNNER_TEMP/parts"
+          node scripts/weekend-checks/weekend.mjs count --parts-in "$RUNNER_TEMP/parts" --out "$RUNNER_TEMP/totals"
+      - name: Show the report
+        if: always()
+        run: cat "$RUNNER_TEMP/totals/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the totals
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekend-${{ github.run_attempt }}-totals
+          path: ${{ runner.temp }}/totals
+          if-no-files-found: error
+          retention-days: 90

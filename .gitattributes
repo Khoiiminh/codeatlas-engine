@@ -12,3 +12,5 @@ crates/adapters/codeatlas-parser-treesitter/tests/cases/** -text
 crates/adapters/codeatlas-parser-treesitter/tests/symbols/** -text
 # ENG-05: the module cases; expected positions are columns on LF-separated lines.
 crates/adapters/codeatlas-parser-treesitter/tests/modules/** text eol=lf
+# ADR-0017: verification records are kept byte for byte, because their hashes are recorded.
+docs/verification/** -text

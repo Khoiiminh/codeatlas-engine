@@ -1,0 +1,53 @@
+# Critical review (ADR-0017): asks a person to review the critical parts of a pull request.
+#
+# The gate opens one review thread for each critical area the pull request changes, and fails
+# until a reviewer named in rules.json has resolved each of them. GitHub starts no run for that,
+# so the reviewer selects `Re-run jobs` afterwards. The gate also fails every pull request that
+# does not go into `development`.
+#
+# `pull_request_target` runs the default branch's copy of this file and checks out the default
+# branch, so a pull request cannot change the check that judges it. That event has more rights
+# than `pull_request`, so this workflow must stay this small: it never checks out, builds or runs
+# anything from the pull request. It reads the pull request as data, through GitHub's API, and
+# uses no secrets. Its token can read the repository and write to pull requests (GitHub has no
+# narrower right for comments), but cannot change code, approve deployments or merge.
+#
+# GitHub blocks `pull_request_target` in public repositories (from 2026-12-02) unless an Actions
+# event policy allows it. Allow it for this file only (README.md in .github/critical-review).
+# While it is blocked, GitHub shows a failed run, and the required check cannot pass.
+name: Critical review
+
+on:
+  # Every base branch. With a filter for `development`, a pull request into `main`, the default
+  # base, would be judged only by workflows that it can edit itself.
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+# One run at a time for each pull request, so two runs never open the same thread twice.
+concurrency:
+  group: critical-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  # Required check in `protect-development` and `protect-main`. It must have no `if:`: GitHub
+  # counts a skipped job as passed.
+  critical-review:
+    name: critical-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The newest commit of the default branch, never the pull request. Without `ref`, a re-run
+      # would use the commit that was newest when its run first started, with older rules.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Request a review of each critical area
+        run: node .github/critical-review/gate.mjs pull-request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

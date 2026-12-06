@@ -7,3 +7,9 @@ dist/
 # so scanners are tested against them (tests/fixtures/README.md).
 !/tests/fixtures/synchrostream/repo/node_modules/
 !/tests/fixtures/synchrostream/repo/backend/dist/
+# Instructions for AI assistants. They stay on this computer: rules that must be enforced belong
+# in CI, the review gate, tests and ADRs (ADR-0017).
+/AGENTS.md
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
