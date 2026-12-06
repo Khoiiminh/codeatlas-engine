@@ -16,6 +16,7 @@
 // rules.json differs. `pull-request` runs the default branch's copy of everything here, never the
 // pull request's, and reads the pull request only as data, through GitHub's API. Anything
 // unexpected fails the check, so a broken gate blocks merging instead of letting a change pass.
+//
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
