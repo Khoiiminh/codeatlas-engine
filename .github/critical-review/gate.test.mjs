@@ -5,12 +5,14 @@
 // because their output and exit code are what CI sees.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import {
     areasOf,
     branchRuleProblems,
@@ -1087,6 +1089,65 @@ test("this repository's own rules protect what they must", () => {
 
 // The commands, as CI and people run them
 
+// Windows sharing modes can deny deletion even with force:true. Exercise the actual cleanup
+// expressions below, with a separate process holding a synthetic file open without delete sharing.
+// Unix permits unlinking open files, so this regression requires Windows, not a mock retry loop.
+for (const variable of ["folder", "root"]) {
+    for (const persistent of [false, true]) {
+        test(
+            `${variable} cleanup ${persistent ? "throws on persistent" : "recovers from transient"} Windows denial`,
+            { skip: process.platform !== "win32" ? "requires Windows file sharing modes" : false, timeout: 15000 },
+            async () => {
+                const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+                const expressions = source.match(new RegExp(`rmSync\\(${variable}, \\{[^}]*\\}\\);`, "g"));
+                assert.equal(expressions?.length, 1, `one actual ${variable} cleanup expression`);
+                const directory = mkdtempSync(join(tmpdir(), "gate-cleanup-"));
+                const file = join(directory, "held.txt");
+                writeFileSync(file, "synthetic cleanup fixture");
+                const holder = spawn(
+                    "powershell.exe",
+                    [
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "$ErrorActionPreference = 'Stop'; " +
+                            `$file = [IO.File]::Open('${file.replaceAll("'", "''")}', 'Open', 'ReadWrite', 'None'); ` +
+                            "try { [Console]::Out.WriteLine('ready'); [Console]::Out.Flush(); " +
+                            `Start-Sleep -Milliseconds ${persistent ? 3500 : 500} } finally { $file.Dispose() }`,
+                    ],
+                    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10000 },
+                );
+                const exited = once(holder, "exit");
+                let stderr = "";
+                holder.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+                try {
+                    const [ready] = await Promise.race([
+                        once(holder.stdout, "data"),
+                        exited.then(() => {
+                            throw new Error(`file holder exited before readiness: ${stderr}`);
+                        }),
+                    ]);
+                    assert.equal(ready.toString().trim(), "ready", stderr);
+                    assert.throws(() => rmSync(file), { code: "EPERM" }, "holder must deny deletion before cleanup");
+                    const cleanup = () => runInNewContext(expressions[0], { rmSync, [variable]: directory });
+                    if (persistent) {
+                        assert.throws(cleanup, { code: "EPERM" });
+                        assert.ok(existsSync(file), "denied cleanup must not claim removal");
+                    } else {
+                        cleanup();
+                        assert.equal(existsSync(directory), false, "retry must remove the directory");
+                    }
+                } finally {
+                    const [status, signal] = await exited;
+                    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+                    assert.equal(status, 0, stderr);
+                    assert.equal(signal, null);
+                }
+            },
+        );
+    }
+}
+
 /** Runs the gate in its own process. `answers` are what its GitHub returns for "METHOD path". */
 function command(args, { gate = GATE, answers = {}, env = {} } = {}) {
     const folder = mkdtempSync(join(tmpdir(), "gate-"));
@@ -1124,7 +1185,7 @@ function command(args, { gate = GATE, answers = {}, env = {} } = {}) {
         const read = (name) => readFileSync(path(name), "utf8");
         return { ...result, calls: read("calls"), summary: read("summary") };
     } finally {
-        rmSync(folder, { recursive: true, force: true });
+        rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 }
 
@@ -1316,6 +1377,6 @@ test("check, report and list read the repository", () => {
         assert.match(list.stdout, /Title of core \(1 files\)\n\n- `src\/core\/b\.ts`: 2 lines/);
         assert.match(list.stdout, /8 of 12 files are critical/);
     } finally {
-        rmSync(root, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 });
