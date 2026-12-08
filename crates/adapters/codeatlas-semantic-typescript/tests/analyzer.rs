@@ -14,6 +14,57 @@ use codeatlas_core::{
 use codeatlas_semantic_typescript::{AnalyzerSettings, TypeScriptResolver};
 use support::{analyzer, sources, write};
 
+#[test]
+fn compiler_host_limits_jsdoc_parsing_to_type_errors() {
+    // J5 (muts2-t22): deleting the host policy caused a missing file result in the
+    // recorded bounded-heap experiment. Assert the policy itself: a fixed heap
+    // threshold would depend on the runtime and platform.
+    let Some(_) = analyzer() else { return };
+    let script = r#"
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import { createAnalysisHost } from './src/analysis/host.ts';
+import { Inventory } from './src/analysis/inventory.ts';
+
+const { host } = createAnalysisHost({}, new Inventory(process.cwd(), []), new Map());
+assert.equal(
+    host.jsDocParsingMode,
+    ts.JSDocParsingMode.ParseForTypeErrors,
+    'J5: the compiler host must explicitly use ParseForTypeErrors for JSDoc parsing',
+);
+"#;
+    let mut child = std::process::Command::new(support::node_program())
+        .current_dir(support::engine_root().join("packages/typescript-analyzer"))
+        .args(["--input-type=module", "--eval", script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("start Node for the J5 compiler-host policy test");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if child.try_wait().expect("poll J5 policy test").is_some() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().expect("stop timed-out J5 policy test");
+            let output = child.wait_with_output().expect("reap J5 policy test");
+            panic!(
+                "J5 compiler-host policy test timed out after 15 seconds: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("collect J5 policy test");
+    assert!(
+        output.status.success(),
+        "J5 compiler-host policy test failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn run(resolver: &TypeScriptResolver, root: &Path, files: &[&str]) -> SemanticOutput {
     resolver
         .resolve(root, &sources(files), &RunContext::detached())
