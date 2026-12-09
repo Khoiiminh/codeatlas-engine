@@ -1,0 +1,200 @@
+[
+  {
+    "id": "H01",
+    "title": "The fingerprint contains the raw patch, so every rebase can demand a fresh, meaningless review of unchanged critical code",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.mjs:175-182 (fingerprint), 354-373 (files)",
+    "problem": "The fingerprint hashes each file's `patch`. A patch carries hunk headers (`@@ -10,3 +10,4 @@`) and context lines. `development` requires branches to be up to date, so every PR is rebased onto each newer `development` tip. If another merged PR touched the same file above the hunk, or changed its context, the PR's own added lines are identical but the patch text is not. The area gets a new unresolved thread, and the old resolved one stays behind. Example: the maintainer resolves the `merge-rules` thread for a PR that edits ci.yml. Another PR then merges and adds two lines at the top of ci.yml. The first PR is rebased, the hunk header moves by 2, and a new thread appears for the same change. The person is asked to resolve something they already read, and the check cannot tell this from a real change. The pressure is to resolve without reading, which is the failure the gate exists to prevent. Frequent shared files such as Cargo.lock, package-lock.json, rules.json, ci.yml and CODEOWNERS are the likely hits. The area's `why`/`check` text is also not in the fingerprint, so changed questions never reopen a resolved thread (minor).",
+    "proof": "work/probe1.mjs: two ChangedFile objects that differ only by a hunk header shifted by 2 lines (`@@ -10,3 +10,4 @@` vs `@@ -12,3 +12,4 @@`, same added line) give different requests()[0].fingerprint (printed `false` for 'same fingerprint?'). The existing test 'a resolved review stays valid until its files change in any way' only varies content/patch strings, never a context-only change.",
+    "fix": "Fingerprint what the reviewer must read, not how GitHub frames it. Replace `patch` with the head blob sha (already in `content`) plus the base blob sha of the same path from the merge-base tree, or with only the `+`/`-` lines of the patch without `@@` headers and context. Keep status, previous name, mode. Then a rebase that does not change the file's before/after content keeps the resolved thread valid.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H02",
+    "title": "One file-level comment on `files[0]` is the only way to open a thread; if GitHub refuses it for that file the PR can never pass",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.mjs:410-413 (openThread), 520 (request.files[0].path)",
+    "problem": "Every request is a `subject_type: file` comment on the first file of the area, in the order GitHub lists them. The docs describe 422 for 'Validation failed' and give no list of file kinds that accept a file-level comment. The first file can be a submodule pointer, a binary file, a mode-only change, a pure rename with no hunks, a file whose diff is too large to render, or a removed file. If GitHub answers 422 for it, `send` throws, the check fails on every run, and the PR is stuck: the only escape is to change the PR so a different file comes first (for example by renaming) or to remove the required check. The tests never simulate a refusal for a specific file; `failOn: 'POST /pulls'` fails all comments alike. Note the gate also does not try a second file of the same area.",
+    "proof": "Code reading: `openThread` is called once per request with `request.files[0].path`; a thrown error fails the run before later requests and before the retire loop. The documentation lists 422 for create-review-comment but says nothing about which files accept `subject_type: file` (https://docs.github.com/en/rest/pulls/comments#create-a-review-comment-for-a-pull-request). I could not call the API, so the refusal itself is unverified; README step 2 (throwaway PR) only tests an ordinary text file.",
+    "fix": "On a 422 from POST comments, retry with the next file of the area (prefer a modified text file with a patch: choose the anchor as the first file that has a `patch`, else the first modified, else any). Add a FakeGitHub case where the first file is refused. Extend README step 2 to try a rename, a deletion, a binary file and a submodule bump.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/comments#create-a-review-comment-for-a-pull-request",
+      "https://docs.github.com/en/graphql/reference/pulls"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "H03",
+    "title": "README says the gate cannot tell who resolved a thread, but GitHub exposes `resolvedBy`; the gate could enforce the 'a person, not an AI or the author' rule",
+    "severity": "medium",
+    "where": ".github/critical-review/README.md (Limits, 'It can't tell who resolved a thread'); gate.mjs:277-292 (THREADS query), 392-403",
+    "problem": "The core promise is 'a person read this'. The README says an AI assistant 'must not' resolve threads and that the gate 'can't tell who resolved a thread'. GraphQL `PullRequestReviewThread` has `resolvedBy: User`. The query does not ask for it, and `Thread.resolved` is a plain boolean. A resolution by any account, including an AI assistant's bot or app account or a second account used by automation, is accepted. When a second maintainer joins, an author resolving their own AI-written change is also accepted. The README's statement is therefore wrong, and a cheap, partial control is left unused. A thread resolved by the same human account an assistant runs under stays indistinguishable, and that remains a real limit.",
+    "proof": "GraphQL reference lists `resolvedBy (User)`, `isResolved`, `viewerCanResolve` on PullRequestReviewThread (https://docs.github.com/en/graphql/reference/pulls). gate.mjs THREADS selects only `isResolved` and the first comment.",
+    "fix": "Select `resolvedBy { __typename login }` and `pullRequest { author { login } }` (or use pull.user.login). Treat a thread as resolved only when resolvedBy is a User, not the PR author once there is more than one maintainer (configurable in rules.json), and not on an allow-list of known assistant accounts. Correct the README sentence.",
+    "sources": [
+      "https://docs.github.com/en/graphql/reference/pulls"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H04",
+    "title": "The ci.yml check proves only that job ids are in `needs`; it passes with a neutered ci-ok, a second job named like a required check, and similar changes",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.mjs:643-670 (ciProblems); README 'The required check `architecture` fails if ... a job in ci.yml is neither in the needs of ci-ok nor in optionalJobs'",
+    "problem": "ciProblems reads job ids, the exact line `if: always()` and the `needs: [..]` list of `ci-ok`. It never looks at the steps of `ci-ok`, at job `name:` values, or at `continue-on-error`. Because rulesets require checks by name (and the gate accepts any Actions app, id 15368), these all pass `gate.mjs check`: (a) `ci-ok` steps replaced by `RESULTS: success` / `true`, so CI can never fail; (b) the optional `benchmark` job given `name: ci-ok`, so two jobs report the required name; (c) `continue-on-error: true` on a needed job (likely makes its `needs.*.result` read success; not verified); (d) a new job named `critical-review` or `architecture` in another workflow (not examined at all, `check` reads only ci.yml). The README says the only defence is the reviewer question list, and the question 'Does any other job use the name of a required check' is easy to automate. Today the `merge-rules` thread is the only barrier, which is the design, but the README text suggests `architecture` covers the ci-ok contract.",
+    "proof": "work/probe2.mjs: ciProblems on the real engine ci.yml with the changes above returns [] for (a) neutered ci-ok, (b) benchmark named ci-ok, (c) continue-on-error on `rust`. A trailing comment after `needs: [...]` is reported (5 problems), so the parser fails closed there. GitHub documents that a skipped job reports success and that same-named checks are not disambiguated beyond 'latest check suite per workflow' (https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks).",
+    "fix": "In `check`, parse every file in .github/workflows: collect each job's effective check name (`name:` or id, expanded for matrices as the repo already documents) and fail if a required name from rules.json `branchRules.*.checks` is produced by more than one job or by a job other than the expected one. Require the `ci-ok` step body to equal a pinned text (or its hash), and reject `continue-on-error` and job-level `if:` on any job in `needs` of ci-ok.",
+    "sources": [
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H05",
+    "title": "Some `ordinary` entries can change what critical files do (crate roots, parser modules, whole folders)",
+    "severity": "medium",
+    "where": "engine .github/critical-review/rules.json: ordinary list (lines 160-175); also rules.json of platform and vscode (README.md, .gitkeep, dotfiles only; no issue found there)",
+    "problem": "(1) `/crates/adapters/codeatlas-protocol/src/lib.rs` is ordinary while `mapping.rs` and `jsonrpc.rs` in the same crate are critical. A crate root decides which files are compiled (`mod x;`, `#[path = ...]`, `cfg`, `pub use`) and carries crate-level lint attributes such as `#![forbid(unsafe_code)]`. A change there can swap or bypass a critical module, or drop a lint, without a thread. (2) `/crates/adapters/codeatlas-parser-treesitter/src/modules.rs` and `src/symbols/` are ordinary, while `src/lib.rs` of the same crate is critical under 'untrusted input'; the ordinary files are the code `lib.rs` calls to read untrusted source. (3) `references.ts` and `analyze.ts` (ordinary) produce the relationships and evidence that the 'Core rules' area says must never be wrongly labelled. (4) Folder entries (`.../symbols/`) make every future file below them ordinary, including a new `build.rs`-like or unrelated file; only a wildcard is forbidden, not a folder. (5) `.prettierignore` is ordinary but listed with an owner in CODEOWNERS 'Formatting': it decides which files the format check skips (low). I could not read the engine sources, only the rules, so the impact of (1)-(3) is structural reasoning. Everything outside the list is critical by default (checked: `.cargo/config.toml`, `deny.toml` come out as `unclassified`), which is good.",
+    "proof": "work/probe1.mjs prints `[]` (no area) for crates/adapters/codeatlas-protocol/src/lib.rs, crates/adapters/codeatlas-parser-treesitter/src/symbols/a.rs, packages/typescript-analyzer/src/analysis/references.ts, .prettierignore, README.md and `[\"unclassified\"]` for .cargo/config.toml and deny.toml. work/rulesmut.mjs: adding `/crates/` to `ordinary` still passes all 34 tests.",
+    "fix": "Move the two `lib.rs` files and any crate root to a critical area (or make `lib.rs` pattern bare `lib.rs`). Add a question to 'untrusted input' and 'core rules' about `mod`/`#[path]`/lint attributes. Forbid folder entries in `ordinary` that are not leaf documentation folders, or require each ordinary folder to be named with the files it contains (the `check` command already lists files).",
+    "sources": [],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "H06",
+    "title": "The tests for the branch-rule comparison verify only one required check and one rule, so two real weakenings of weakerRules pass all 34 tests",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.test.mjs:536-573; gate.mjs:442-444, 469-474",
+    "problem": "`branch()` in the tests has two rules and one check (`build`). Mutations that make `weakerRules` look at only the first expected rule, only the first expected check, or ignore the check name completely (any Actions check satisfies every name) all pass. The real rules.json lists eight checks and three rules, so a regression here would silently stop verifying most of them while `branch-rules` and `critical-review` stay green. Also surviving: a missing `strict_required_status_checks_policy` field (or a missing `required_status_checks` rule) no longer reports 'not up to date'.",
+    "proof": "gate-survivors.json J11 (`check.context === name &&` removed), J17 (`expected.checks.slice(0, 1)`), J18 (`expected.rules.slice(0, 1)`), J16 (strict `every`): `node --test` stays at 34 pass for each. work/probe2.mjs shows the unmutated function flags `b` and `c` when only `a` is required, so the code is correct today; the tests do not pin it.",
+    "fix": "Give `branch()` three rules and three check names and run the weaken cases over each name and each rule. Add a case with an undefined strict flag.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H07",
+    "title": "The 'this repository's own rules protect what they must' test pins very little of rules.json",
+    "severity": "low",
+    "where": ".github/critical-review/gate.test.mjs:619-636",
+    "problem": "The test asserts: four .github paths land in merge-rules, both branches exist, `critical-review` and `ci-ok` are in `checks`, thread resolution is true, development is strict. It does not pin `non_fast_forward`, `required_linear_history`, `allowed_merge_methods`, `source-branch` on main, the other checks (`rust`, `architecture`, ...), or any area. The title promises more. The `branch-rules` and `pull-request` tests build 'live' rules from the same rules.json (`meeting(expected)`), so they pass for any content of rules.json.",
+    "proof": "work/rulesmut.mjs edited copies of rules.json, all still passing 34/34 tests: drop non_fast_forward (development), drop required_linear_history (main), allowed_merge_methods adding `merge`, delete allowed_merge_methods, remove source-branch from main, remove `rust` from development checks, remove .gitattributes from merge-rules, add `/crates/` to ordinary, delete the whole core-rules area, delete `newFiles` from existing-tests, add `rust` to optionalJobs. Those that fail the tests: dropping deletion on main, strictChecks, critical-review, ci-ok, thread resolution, moving /.github/ out of merge-rules.",
+    "fix": "Either rename the test to what it checks, or add a pinned expectation (a golden copy of branchRules and of the area ids) so changing them needs a matching test edit that shows in the diff. Because the file is in `.github/`, the reviewer sees both edits.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H08",
+    "title": "The fake GitHub never checks the GraphQL query, so a wrong field in `THREADS` passes every test",
+    "severity": "low",
+    "where": ".github/critical-review/gate.test.mjs:165-166, 188-198; gate.mjs:277-292",
+    "problem": "`FakeGitHub.threadPage` builds its answer from its own data whatever the query says. Removing `isResolved`, `totalCount`, `author { __typename login }`, `fullDatabaseId`, `body`, `pageInfo`, or setting `comments(first: 0)` all keep 34/34 green. On real GitHub the effects are: no `isResolved` makes every thread read unresolved, so resolved threads are deleted or overwritten by the retire step; no `author` or `body` means no thread is recognised and every run opens duplicates; no `pageInfo` crashes every run. Most fail closed, but the first one would destroy the record of resolved reviews. Only README step 2 (a manual throwaway PR) would catch a typo.",
+    "proof": "gate-survivors.json J04 to J10 (each passes 34/34).",
+    "fix": "In the fake, parse `query` and assert that the selected field names are a superset of the ones the code reads (or snapshot the query string and compare field lists), and answer only the selected fields.",
+    "sources": [
+      "https://docs.github.com/en/graphql/reference/pulls"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H09",
+    "title": "A thread body can exceed GitHub's comment size limit when file names contain characters that `code()` expands",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:211-216 (code), 219-223 (fileLine), 46-48 (MAX_LISTED)",
+    "problem": "`code()` turns each control, format, surrogate and backtick character into `<U+XXXX>` (6 to 9 characters) after cutting the name at 300 characters. A name made of format characters (for example U+202E) becomes about 2.7 kB, a renamed file shows two names, and 60 files are listed. The thread body then passes 65,536 characters (the limit the test itself assumes). POST then fails and the check fails on that PR until the names are changed. The test 'a long list of files still fits in a comment' only uses ASCII names, so its claim is wider than what it checks. The limit is not stated in the REST page I read, so the refusal is assumed from the test and from GitHub's known 65,536 limit.",
+    "proof": "work/probe1.mjs: 60 renamed files with names of 120 U+202E plus 60 ASCII characters gave a threadBody of 126,958 characters. CJK names of 250 characters stay at 17,708.",
+    "fix": "Cap the whole list by size, not by count: add lines until the running length reaches about 40,000 characters and then print 'and N more'. Cap the expanded length of `code()` output too.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/comments#create-a-review-comment-for-a-pull-request"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H10",
+    "title": "`code()` leaves invisible and look-alike characters unescaped",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:211-216",
+    "problem": "Only categories Cc, Cf, Cs, Zl, Zp and the backtick are escaped. Characters such as U+3164 (Hangul filler), U+115F, U+2800 (braille blank), U+00A0 and U+3000 (spaces) and Cyrillic look-alike letters pass through, so two different paths can look the same in a thread. The reading list is the only place the reviewer sees what changed, but classification is done by the gate on the real path, so this cannot hide a critical change from the gate; it can only confuse the reviewer.",
+    "proof": "Running code() on 'a'+char+'b' for U+3164, U+115F, U+00A0, U+2800, U+3000, U+0430 returns the character unchanged in all six cases.",
+    "fix": "Also escape Zs (except plain space), Co, Cn, and the Hangul fillers and braille blank; optionally escape any non-ASCII character in names.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H11",
+    "title": "Recursive tree fetch makes the gate fail forever on a large repository",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:354-359",
+    "problem": "`files()` downloads the whole recursive tree of the head commit and throws if GitHub marks it truncated. The tree API caps a recursive listing (100,000 entries or 7 MB, from the GitHub documentation of the trees endpoint, not re-fetched here). When the repository passes the cap, every PR fails with 'GitHub did not return the whole file tree' and nothing can merge, even a PR that changes one file. It also fetches and parses the full tree on every run. The three repositories are small today.",
+    "proof": "Code reading; test 'the gate fails when it cannot see everything' confirms the throw. I did not re-read the trees documentation in this session.",
+    "fix": "Look up only the changed paths: GraphQL `object(expression: \"<head>:<path>\")` in batches (returns oid and mode), or the contents API per file.",
+    "sources": [],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "H12",
+    "title": "Retiring an unanswered thread decides from a snapshot; a reply that arrives in between can be lost",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:421-426, 515-525",
+    "problem": "`replies` is read once from the GraphQL page at the start of the run, then used later to choose DELETE (0 replies) or PATCH. If someone replies between the read and the DELETE, a thread that now has a reply is deleted. What GitHub does with replies when the first comment of a thread is deleted is not documented in the pages I read. At worst a person's comment disappears; no unreviewed change can pass because the new request is already open.",
+    "proof": "Code reading only; the delete documentation gives only 204/404 (https://docs.github.com/en/rest/pulls/comments).",
+    "fix": "Accept the small risk, or re-read the thread's comment count right before DELETE and PATCH instead when it is above zero.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/comments"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "H13",
+    "title": "`weakerRules` combines rulesets in ways GitHub may not: strictness from any ruleset, checks from any ruleset",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:464-474",
+    "problem": "`strictChecks` is satisfied if any `required_status_checks` rule sets strict true, and each check name is satisfied from any rule, even when the strict rule lists different checks. If GitHub applies 'up to date' only to the checks of the ruleset that sets it, a ruleset that is strict for an unrelated check and a second one that requires `ci-ok` without strictness would pass the comparison but not be strict for `ci-ok`. The project has two rulesets per repository, so the case is only possible by accident. GitHub's documentation I read does not say how layered rulesets combine strictness.",
+    "proof": "work/probe2.mjs: strict true on a ruleset requiring only `z` and strict false on the ruleset requiring `a`: weakerRules returns [].",
+    "fix": "Require the strict flag in the same rule object that lists each expected check (or at least for `ci-ok` and `critical-review`).",
+    "sources": [
+      "https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "H14",
+    "title": "The reviewer questions have no item about CODEOWNERS, the gate's own code, or workflow concurrency",
+    "severity": "low",
+    "where": "all three rules.json, area merge-rules `check` lists",
+    "problem": "merge-rules asks about steps, permissions, pinning, name collisions, rules.json and .gitattributes. It does not ask: 'Is any CODEOWNERS owner removed, renamed or narrowed?'; 'Does a change to gate.mjs or gate.test.mjs weaken what a thread, a fingerprint, the author check or the rule comparison proves?' (these files are the most dangerous to edit and are written by AI assistants); 'Did `concurrency` or `cancel-in-progress` on critical-review.yml change?' Setting `cancel-in-progress: true` there would let a newer event cancel a run half way through opening threads. A reviewer who only has the listed questions will not think of these. The vscode and platform `dependencies` and the engine `dependencies` areas do not mention `.npmrc`/`[patch]`/`build.rs`, but those files fall into `unclassified` and are reviewed anyway.",
+    "proof": "Reading the three rules.json files.",
+    "fix": "Add the three questions to merge-rules in all three repositories.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H15",
+    "title": "Dependabot covers only GitHub Actions; its week-long cooldown does not apply to security updates",
+    "severity": "low",
+    "where": ".github/dependabot.yml",
+    "problem": "Only the `github-actions` ecosystem is configured. The engine's Cargo.lock, package-lock.json files and the other repositories' lockfiles get no version updates, although the 'dependencies' area makes them critical. The comment says releases under a week old are skipped; the Dependabot documentation says cooldown applies to version updates only, so a security update opens at once (and, per the comment, against `main`, where both gates fail until the base is changed). Neither is a defect in the gate, but the comment can give more comfort than the file does.",
+    "proof": "Dependabot options reference: cooldown 'is only available for version updates, not security updates'; settings do not follow `target-branch` for security updates (https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference).",
+    "fix": "State in the comment that cooldown covers version updates only, and decide on cargo/npm/pnpm ecosystems explicitly (add them, or say they are updated by hand).",
+    "sources": [
+      "https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "H16",
+    "title": "Deadline: from 2 December 2026 the required check cannot run in public repositories unless an Actions policy allows `pull_request_target`",
+    "severity": "low",
+    "where": ".github/workflows/critical-review.yml:15-16; README 'One-time setup' step 1",
+    "problem": "The README states this correctly (searched; the enforcement date moved from 2 November to 2 December 2026). Today is 29 November 2026, three days before. If the policy is not created in all three repositories before then, `critical-review` fails every PR and, being required, nothing merges. The setup is not verifiable from the gate: a policy in evaluate mode shows blocked runs only in Policy insights. Also, README step 1 is a manual setting that nothing in `branch-rules` or `check` re-verifies later.",
+    "proof": "Web search results citing the GitHub changelog and a news article (URLs below). I did not open the changelog page itself.",
+    "fix": "Create the policy now and confirm with a throwaway PR (README step 2) in each repository; add the date and a recheck to the quarterly manual list.",
+    "sources": [
+      "https://github.blog/changelog/label/actions/feed/",
+      "https://socket.dev/blog/github-to-block-pull-request-target"
+    ],
+    "confidence": "confirmed"
+  }
+]

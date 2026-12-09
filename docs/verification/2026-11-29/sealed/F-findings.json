@@ -1,0 +1,187 @@
+[
+  {
+    "id": "F01",
+    "title": "A pull request into main is judged only by its own copy of branch-policy.yml, and the gate never runs on it",
+    "severity": "high",
+    "where": ".github/workflows/critical-review.yml:19-22 (branches: [development]); .github/workflows/branch-policy.yml:14-15 and 36-41; rules.json branchRules.main.checks",
+    "problem": "main is the default branch, so GitHub and `gh pr create` propose it as the base of every new pull request. The gate has `branches: [development]`, so it does not run on a pull request into main: no thread is opened there, whatever the pull request changes. The only thing that stops such a merge is `source-branch`, and that job runs on `pull_request`, which uses the workflow file from the pull request's own merge commit. All other checks required on main (`ci-ok` and the jobs of ci.yml) also come from the pull request's copy. Example: an assistant opens a pull request with the default base main, sees the one red check `source-branch`, and 'fixes' it by editing branch-policy.yml (for example the condition on line 37). Every required check on main is now green, no review thread exists, and a squash merge puts unreviewed content on main, including gate.mjs and rules.json, which are the copies that judge every later pull request. The README's promise 'a pull request can't change the check that judges it' holds for development only.",
+    "proof": "Read from the files: critical-review.yml line 21 limits the trigger to development; rules.json (all three) lists `critical-review` only under `development.checks`; branch-policy.yml line 14 uses `pull_request`. GitHub's event reference gives GITHUB_SHA for `pull_request` as the last merge commit of refs/pull/N/merge (the pull request's files), and for `pull_request_target` as the last commit of the default branch. Not run against GitHub: I could not see the live rulesets.",
+    "fix": "Remove `branches: [development]` from critical-review.yml and make `gate.mjs pull-request` fail at once when `event.pull_request.base.ref` is not `development` (this runs from the default branch, so the pull request cannot change it). Add `critical-review` to `branchRules.main.checks` and to protect-main. `source-branch` can stay as the friendly message.",
+    "sources": [
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows",
+      "https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/",
+      "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F02",
+    "title": "An open thread is rewritten in place, so a Resolve click made on the old text approves the new changes",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.mjs:453-456 and 461-468 (requestReviews)",
+    "problem": "When an area changes while its thread is still unresolved, the gate edits the first comment of the same thread to the new file list and fingerprint. GitHub sends no notification for an edited comment, and a page that is already open still shows the old text. Example: the maintainer opens the pull request and reads `id.rs` (+12 −3). Meanwhile the assistant pushes a fix-up that also changes `graph.rs`. The run for the new commit rewrites the thread and passes. The maintainer, still on the old page, selects Resolve conversation. The thread now carries the new fingerprint and is resolved, so no later run asks again, and the changes to `graph.rs` merge unread. The second look at the threads (lines 463-468) only catches a click made during the few seconds of the run, not one made after it.",
+    "proof": "Ran `node _work/demo.mjs` (D1) against the unmodified gate with an in-memory GitHub: after the second push the thread list is ['core-rules:3a3999:open'] with the write 'update'; after the click and another run it is ['core-rules:3a3999:resolved'] with 0 new writes. The existing test 'an unresolved request about older changes is updated, not repeated' asserts this behaviour.",
+    "fix": "Never change what an existing thread stands for. When the fingerprint changes, open a new thread for the new fingerprint, and edit the old one only to say 'Replaced by a newer request; resolve this one' while keeping its old marker. A late click then resolves only the old request.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/comments?apiVersion=2022-11-28",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F03",
+    "title": "On Dependabot pull requests the gate's token is read-only, so it cannot open the thread and the required check fails",
+    "severity": "medium",
+    "where": ".github/dependabot.yml:1-4; .github/workflows/critical-review.yml:38-40; .github/critical-review/gate.mjs:356-359",
+    "problem": "dependabot.yml says each update is 'an ordinary pull request ... the same checks run on it, and a person must review it'. Every Dependabot update changes `.github/workflows/`, so the gate must open a `merge-rules` thread. GitHub gives a `pull_request_target` run started by Dependabot a read-only GITHUB_TOKEN, and the `pull-requests: write` in the workflow does not change that. `POST /pulls/N/comments` then answers 403, the gate throws, and `critical-review` is red on every monthly update. Re-running does not help: the restriction also applies to a re-run by another person. The only way forward is a new event by a person (edit the title, or close and reopen), and each later Dependabot rebase that changes the files fails again. Nothing in the README or dependabot.yml says so.",
+    "proof": "GitHub's documentation: for workflows initiated by Dependabot using `pull_request_target`, if the pull request was created by Dependabot, 'the GITHUB_TOKEN will be read-only and secrets are not available', and 'These restrictions apply even if the workflow is re-run by a different actor.' Ran `node _work/demo.mjs` (D4): with writes answered 403 the gate ends with 'GitHub answered 403 to POST /repos/o/r/pulls/7/comments'. Not run on GitHub.",
+    "fix": "Document the step in dependabot.yml and the README: 'the first run fails; edit the pull request title to start a run as yourself'. Better, make the gate say so: when a write answers 403 and `event.pull_request.user.login` is `dependabot[bot]`, print that instruction in the summary instead of only the status code.",
+    "sources": [
+      "https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions",
+      "https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F04",
+    "title": "The tests leave the commands and several promised protections uncovered: 39 of 51 trial changes to gate.mjs kept all 24 tests green",
+    "severity": "medium",
+    "where": ".github/critical-review/gate.test.mjs (whole file); gate.mjs:177-186, 313-324, 416-423, 477-482, 496-522, 603-614",
+    "problem": "The `architecture` check runs the tests, so they are what tells a reviewer that a change to gate.mjs kept its promises. They do not. With all tests passing: unclassified files get no thread at all (G01); renames are no longer followed, because the fake GitHub is never asked for `previous_filename` (G02); `check`, `branch-rules` and the rule comparison in `pull-request` print problems but exit 0 (G03); the gate no longer compares branch rules on pull requests (G04) or looks only at the first branch (G05); `.github/CODEOWNERS`, `rules.json` and `dependabot.yml` can be made ordinary (G06); a failed thread update is ignored (G08). `pullRequest()`, `branchRules()`, `check()`, `report()`, `list`, the summary, the log line and the exit code have no test. Three tests promise more than they check: 'the gate finds its thread on a later page' passes when paging stops at the first gate thread (G09); the `noThreads` case in 'the gate fails when it cannot see everything' passes without the GraphQL `errors` check (G12); 'this repository's own rules are valid, and nothing in this folder can become ordinary' passes with the guard narrowed to `.github/workflows/` (G06). 'invalid rules are rejected' accepts any Error, and does not cover a badly formed area id (G10) or a missing `checks` list (G19).",
+    "proof": "Ran `node _work/mutate.mjs _work/m1.json` and `_work/m2.json`: each change is applied to a copy of gate.mjs next to copies of gate.test.mjs and rules.json, then `node --test` runs. 51 changes ran, 12 were caught, 39 passed with 'pass 24, fail 0'. The 21 that break a promise are in gate-survivors.json; the other 18 were equivalent or cosmetic.",
+    "fix": "Add the tests named under `missing_test` in gate-survivors.json. The three that matter most: a `requestReviews` test with an unclassified file and one with a renamed file served by the fake; a test with two branches in `branchRules`; and a test that runs `pull-request`, `check` and `branch-rules` as a child process (fake event file and a local HTTP stub, or exported functions with injected `github`) and asserts exit code 1 when a problem is reported.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F05",
+    "title": "engine: code that reads what the analysed repository chooses, and the parser's limits, are in `ordinary`",
+    "severity": "medium",
+    "where": "engine/.github/critical-review/rules.json:149-166 (ordinary), compared with the area `untrusted-input` at 105-124",
+    "problem": "The area 'Untrusted repositories and the analyzer process' asks 'Can a path, symbolic link or file name lead outside the repository?' and 'Is every size, count and time limit still applied?'. Three ordinary files answer those questions. `packages/typescript-analyzer/src/analysis/projects.ts` loads tsconfig.json and jsconfig.json from the analysed repository with `ts.readJsonConfigFile(configFile, (p) => ts.sys.readFile(p))` (line 146) and follows their project references with `ts.sys.fileExists` (lines 84 and 95); `extends`, `include` and `references` in those files are paths chosen by untrusted code. `packages/typescript-analyzer/src/analysis/modules.ts` decides whether a resolved module is 'outside the root' (line 8) and probes the file system (line 59). `crates/adapters/codeatlas-parser-treesitter/src/lib.rs` applies the time limit, the cancellation and `MAX_TEXT_BYTES` to untrusted source text (lines 39-94). A change that removes one of these checks needs no thread, and the golden files would not notice, because they test results, not limits or path escapes. Two more to decide on purpose: `crates/adapters/codeatlas-protocol/src/mapping.rs` orders evidence 'strongest first' (a core-rules question) and `jsonrpc.rs` defines what a request may contain; `crates/domain/codeatlas-core/src/lib.rs` is ordinary, so new logic written into it instead of a new module would be too.",
+    "proof": "Ran `node _work/demo.mjs` (D9): `areasOf` with the engine's rules returns [] for projects.ts, modules.ts, parser lib.rs, jsonrpc.rs and mapping.rs. Read the quoted lines in those files. platform and vscode have nothing comparable: their `ordinary` lists hold only README.md, .gitkeep and four formatting files (`node _work/cover.mjs platform`, `vscode`).",
+    "fix": "Move `/packages/typescript-analyzer/src/analysis/projects.ts`, `/packages/typescript-analyzer/src/analysis/modules.ts` and `/crates/adapters/codeatlas-parser-treesitter/src/lib.rs` from `ordinary` to `untrusted-input` (and add them to CODEOWNERS). Decide in writing whether `codeatlas-protocol/src/mapping.rs` belongs to `core-rules`.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F06",
+    "title": "The gate uses main's rules.json, so it disagrees with development until main is moved, and open pull requests are not judged again after it moves",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:484 (readRules) and 31-39 (UNCLASSIFIED); README.md:61",
+    "problem": "Pull requests merge into development, but the gate reads the default branch's rules. (1) A pull request adds `apps/web/src/app/page.tsx` and classifies it in rules.json; `architecture` passes with the pull request's copy. Until main is moved, every later pull request that touches that folder gets the thread 'Files nobody has classified yet' with the advice 'Add them to a critical area, or to `ordinary`', which has already been done. (2) A new critical area merged into development protects nothing until main moves. (3) When main does move, open pull requests keep their green `critical-review` from the old rules; no event re-runs it, so a pull request whose files became critical can merge without a thread. (4) `gate.mjs report` and `check` use the working copy's rules, so 'the same reading list' (README line 16) is not always the same.",
+    "proof": "gate.mjs line 484 reads rules.json next to the script; critical-review.yml checks out the default branch (lines 42-45), confirmed by GitHub's changelog of 2025-11-07 and the event reference. The workflow has no trigger other than pull request events (lines 19-22).",
+    "fix": "Say in the README that main must be moved straight after any change to rules.json, and that open pull requests need a new push or a title edit afterwards. In the UNCLASSIFIED text add 'or move `main` forward if development already classifies them'. Optional: let `branch-rules` (which runs on each push to main) list open pull requests so they can be re-run.",
+    "sources": [
+      "https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/",
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F07",
+    "title": "Requests that no longer apply stay open and keep blocking, with a wrong file list",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:445-460 (requestReviews) and 502-506 (summary)",
+    "problem": "The gate only adds or updates threads for areas the pull request changes now. (1) A critical change is reverted in a later commit: the area is no longer needed, the summary says 'No critical area changes, so no extra review is needed', but the old thread is still unresolved and still blocks merging. (2) State A is reviewed and resolved, state B opens a second thread, then the branch returns to state A: the gate finds A's fingerprint and does nothing, and the thread for B stays open, describing changes that no longer exist. (3) If two unresolved threads exist for one area, only the first is updated. In each case a person must resolve a request without anything to read, which teaches the habit the gate is meant to prevent.",
+    "proof": "Ran `node _work/demo.mjs`: D2 prints 'needed areas: 0 threads: [core-rules:ebc06f:open]'; D3 prints ['core-rules:ebc06f:resolved', 'core-rules:3a3999:open'] after returning to the reviewed state.",
+    "fix": "After the loop, edit every unresolved gate thread whose area is not needed, or whose fingerprint is not the current one, to 'These changes are no longer in the pull request; nothing to read, resolve this', and list such threads in the summary.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F08",
+    "title": "The fingerprint cannot see a file's mode, and has nothing to go on when GitHub gives neither a blob id nor a patch",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:162-169 (fingerprint) and 313-324 (files)",
+    "problem": "GitHub's file list has no mode field. After a thread is resolved, a commit that only makes a reviewed file executable, or turns it into a symbolic link whose target text equals the old content, leaves `sha`, `status`, `additions`, `deletions` and `patch` the same, so no new review is asked. Example: `packages/typescript-analyzer/scripts/check-fixtures.ts` is reviewed, then its mode changes from 100644 to 120000. Separately, GitHub's schema allows `sha` to be null and omits `patch` for binary and very large files; for such an entry the fingerprint is built from the name and the counts only, so its content could change without a new request. I could not find out when GitHub returns a null `sha` (a submodule is the likely case).",
+    "proof": "GitHub's REST reference for 'List pull requests files': the fields are sha (string or null), filename, status, additions, deletions, changes, blob_url, raw_url, contents_url, patch (optional), previous_filename (optional). Ran `node _work/demo.mjs` (D5): two entries that differ only in mode have equal fingerprints, because nothing in the input can differ.",
+    "fix": "Throw when a file has neither `sha` nor `patch` (anything unexpected already fails the check). For the mode, add the tree entries of the head commit for the listed paths (one Git trees call) to the fingerprint, or state the gap under Limits in the README.",
+    "sources": ["https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28"],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F09",
+    "title": "The gate does not look at who resolved a thread, and the workflow's token can do more than its comment says",
+    "severity": "low",
+    "where": ".github/workflows/critical-review.yml:11-12 and 38-40; .github/critical-review/gate.mjs:250-262 (THREADS) and 343-349",
+    "problem": "The README says an assistant or a script must not resolve these threads, but nothing checks it. GitHub lets the author of a pull request resolve its conversations, as well as anyone with write access, so when a bot or an assistant account opens a pull request later, it can resolve the gate's threads itself. The comment in critical-review.yml says the token 'can only read the repository and write pull request comments'; `pull-requests: write` covers every write to a pull request (GitHub's own example is adding a label), not only comments. Also, the gate trusts any thread whose first comment is by `github-actions`; every workflow in the repository that has `pull-requests: write` posts under that name, including one added by the pull request itself on a branch of this repository.",
+    "proof": "GitHub's documentation: 'You can resolve a conversation in a pull request if you opened the pull request or if you have write access to the repository'. The GraphQL type PullRequestReviewThread has `resolvedBy` (User); the gate's query (lines 250-262) does not ask for it. The existing test 'only the gate's own comments count' shows that author type and login are the whole check.",
+    "fix": "Add `resolvedBy { __typename login }` to the query. Fail, or open a new request, when a resolved gate thread was resolved by a Bot, or by a login that is not in a short `reviewers` list in rules.json. Correct the comment on lines 11-12.",
+    "sources": [
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request",
+      "https://docs.github.com/en/graphql/reference/pulls",
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F10",
+    "title": "Renaming or adding a required check, and repairing a broken gate, need steps that the README does not give",
+    "severity": "low",
+    "where": ".github/critical-review/README.md:41-43 and 47-55; gate.mjs:405-411 and 510",
+    "problem": "(1) Renaming a job, for example `rust` to `rust-linux`: the pull request no longer produces `rust`. If the ruleset still requires `rust`, that check never reports. If the maintainer removes it from the ruleset, the gate (main's rules.json still lists `rust`) fails on every pull request, this one included. The pull request cannot merge in any ruleset state. The way out is two pull requests and two moves of main in a fixed order (first remove the name from rules.json and move main, then change the ruleset, then rename), and the README only gives the general rule. (2) The gate runs main's copy. If that copy throws on every pull request (a bug, or a change in a GitHub answer), the fix must itself pass `critical-review`, which runs the broken copy. Only the owner can get out, by taking `critical-review` out of the required checks for one merge, and the README does not describe that.",
+    "proof": "Followed the code: `weakerRules` lines 405-411 demands each name in main's `checks` from the live ruleset, and `pullRequest()` line 510 runs that comparison on every pull request with the default branch's rules.json.",
+    "fix": "Add two short procedures to the README: 'Renaming or removing a required check' with the exact order, and 'If the gate itself is broken' (remove `critical-review` from protect-development, merge and move the fix to main, add it back; `branch-rules` will report the gap meanwhile).",
+    "sources": ["https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets"],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F11",
+    "title": "The daily branch-rules check stops by itself after 60 quiet days",
+    "severity": "low",
+    "where": ".github/workflows/branch-rules.yml:11-16",
+    "problem": "The README says the workflow `branch-rules` compares the live rules 'every day'. In a public repository GitHub disables scheduled workflows after 60 days without repository activity. After a quiet period the ruleset can be weakened without any failed run or email, and only the next pull request would show it.",
+    "proof": "GitHub's event reference, `schedule`: 'In a public repository, scheduled workflows are automatically disabled when no repository activity has occurred in 60 days.' The same page confirms the comment on line 6 about who is notified.",
+    "fix": "Add one line to the README's quarterly hand check: 'confirm that the Branch rules workflow is still enabled and ran today'.",
+    "sources": ["https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F12",
+    "title": "A catch-all line in CODEOWNERS makes the `architecture` check fail",
+    "severity": "low",
+    "where": ".github/critical-review/gate.mjs:66-70 (compile) and 549-553 (coverageProblems)",
+    "problem": "`compile` rejects the pattern `*`. CODEOWNERS files very often start with `* @team` as the default owner, and the CODEOWNERS header tells the owner to put in a core team when a second maintainer joins. Adding that line gives 'CODEOWNERS: `*` is not a pattern this check understands', and the required check fails until the line is removed. The opposite also holds: `*.*`, `*.md` and `/*/*/` are accepted, in `ordinary` too, where `*.*` would make almost every unclassified file ordinary. A reviewer of rules.json would have to notice that.",
+    "proof": "Ran `node _work/extra.mjs`: coverageProblems with '* @codeatlas/core' added to the vscode CODEOWNERS returns that message; `compile` accepts '*.*', '/*/*/' and '*.md' and rejects '/*/'.",
+    "fix": "In `coverageProblems`, accept a `*` line as a default owner. In `loadRules`, reject an `ordinary` pattern that has no literal name part (for example `*.*`).",
+    "sources": ["https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F13",
+    "title": "Some comments and README lines are not true",
+    "severity": "low",
+    "where": "gate.mjs:13; critical-review.yml:11-12 and 16; README.md:16-20 and 53; dependabot.yml:2-3",
+    "problem": "(1) gate.mjs line 13 says 'its test and both workflows are identical'; three workflows are shared (the README lists critical-review.yml, branch-rules.yml and branch-policy.yml). (2) critical-review.yml line 16 says that while the event is blocked the check 'never reports'; GitHub's changelog says a blocked attempt creates a failed run with an error annotation. Merging stops either way, but the owner will look for the wrong symptom. (3) Lines 11-12 on the token: see F09. (4) README line 16, 'the same reading list': `report` uses the working copy's rules and `--no-renames`, so it differs when rules differ from main (F06). (5) README line 53 tells the owner to add `ci-ok` to protect-main; rules.json also demands `source-branch` there, which only branch-policy.yml mentions. (6) dependabot.yml lines 2-3: see F03. (7) README line 30, 'A pattern means the same there as in CODEOWNERS': true for the patterns in use, but `compile` treats `[id]` and `(x)` as plain text, and GitHub's CODEOWNERS page says `[ ]` ranges do not work there, without saying how they are read.",
+    "proof": "Read the files side by side. GitHub's changelog of 2026-11-02: blocked attempts 'create failed runs with an error annotation'.",
+    "fix": "Correct each line as described.",
+    "sources": [
+      "https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2",
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "F14",
+    "title": "Dependabot security updates would open against main, where no pull request can merge",
+    "severity": "low",
+    "where": ".github/dependabot.yml:7-9",
+    "problem": "`target-branch: development` applies to version updates only. GitHub's reference says that with `target-branch` set, the options of that entry 'no longer apply to security updates' and 'security updates always use the default branch'. If Dependabot security updates are switched on in the repository settings, their pull requests target main, where `source-branch` fails and the gate does not run (F01), and the cooldown and grouping in this file do not apply to them. I could not see whether security updates are on.",
+    "proof": "GitHub's Dependabot options reference, `target-branch` and `cooldown` ('only available for version updates, not security updates').",
+    "fix": "Note it in dependabot.yml: 'A security update opens against main; change its base to development by hand.' Keep automatic security updates off if that is not wanted.",
+    "sources": ["https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference"],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "F15",
+    "title": "Any workflow job named `critical-review` reports the same required check",
+    "severity": "low",
+    "where": "rules.json branchRules.development.checks; gate.mjs:405-411",
+    "problem": "The ruleset can only require a check by name and app (GitHub Actions, id 15368). It cannot say which workflow file must produce it. A `pull_request` workflow in the pull request's own copy with a job named `critical-review` reports under the same name. This matters only when the real gate fails before it opens threads (3,000 files or more, an API error, the Dependabot case in F03): a second job of the same name that passes might then satisfy the rule. I could not confirm which of two check runs with one name GitHub uses; the ruleset page does not say. While the real gate works, its threads still block the merge.",
+    "proof": "GitHub's ruleset reference describes the expected source as an app, not a workflow. Not tested on GitHub.",
+    "fix": "No setting closes this on a personal account. Reduce it: let `gate.mjs branch-rules` (daily, from main) list the workflow files on development and fail if any file other than critical-review.yml has a job named `critical-review`, and add that question to the `merge-rules` checks.",
+    "sources": ["https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets"],
+    "confidence": "unconfirmed"
+  }
+]

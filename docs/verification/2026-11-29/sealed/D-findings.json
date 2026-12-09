@@ -1,0 +1,233 @@
+[
+  {
+    "id": "D01",
+    "title": "No rule makes a second person look at any change: zero approvals, code-owner review off, and the only code owner is the pull request author",
+    "severity": "high",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "live-rulesets.json in all three repositories, rulesets protect-development and protect-main, rule pull_request: \"required_approving_review_count\": 0, \"require_code_owner_review\": false, \"dismiss_stale_reviews_on_push\": false, \"require_last_push_approval\": false. .github/CODEOWNERS line 6 in all three: \"Until then GitHub only requests a review; nothing is blocked.\" Every pattern names one owner, @Khoiiminh (for example engine/.github/CODEOWNERS line 9: \"/.github/                                   @Khoiiminh\"). ADR-0013 line 55 (Mitigation): \"Changes to `.github/` are owned, so edits to the check itself are reviewed.\"",
+    "gap": "1. The maintainer opens the pull requests, so the author and the only code owner are the same account. GitHub requests reviews from code owners, but an author cannot review or approve their own pull request, so no review is requested from anyone. 2. With required approvals at 0 and code-owner review off, the merge button is enabled as soon as the required checks are green and threads are resolved. 3. The only human look is therefore whatever the maintainer chooses to read before clicking merge; nothing records or enforces it, and nothing separates a change to a rule file (workflow, checker, golden fixture, vendored tarball) from an ordinary change. 4. The ADR's mitigation sentence describes a control that does not exist yet: today, ownership of `.github/` causes no review. Because AI assistants write much of the code, the realistic failure is a large AI-written diff that also touches a rule file and is merged on a green tick.",
+    "fix": "GitHub settings (owner only), usable today: create one separate machine account (a collaborator with the Write role, not on any bypass list) and have the AI tooling push branches and open pull requests as that account. Then set, in both rulesets, required_approving_review_count: 1, require_code_owner_review: true, dismiss_stale_reviews_on_push: true and require_last_push_approval: true. The maintainer is then a different person from the author, is requested as code owner, and must approve before merge. Pull requests the maintainer authors personally would be blocked by the same rule, so either route all work through the machine account or accept a documented 'For pull requests only' bypass for the maintainer on protect-development. If a machine account is not wanted, the fallback is D02's base-branch guard, which at least forces a deliberate, logged acknowledgement for rule-file changes. Repository file: correct the ADR-0013 mitigation sentence so it does not claim a review that is not enforced.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews",
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D02",
+    "title": "A pull request defines its own required checks: the workflow, the scripts, the tests and the checker configuration all come from the pull request, and a skipped job counts as passed",
+    "severity": "high",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "All required checks are matched by name and source only: live-rulesets.json, rule required_status_checks, for example engine {\"context\": \"rust\", \"integration_id\": 15368}. The jobs with those names live in the pull request's own tree: engine/.github/workflows/ci.yml lines 19-20 (\"rust:\" / \"name: rust\"), 48-53 (\"name: portability (${{ matrix.os }})\", \"os: [windows-latest, macos-latest]\"), 101, 113, 148; platform ci.yml lines 16-17 and 32-33; vscode ci.yml lines 16-17 and 32-33. What each job runs is also in the tree: platform/package.json line 12 \"typecheck\": \"pnpm -r --if-present typecheck\" and line 15 \"check:architecture\"; vscode/package.json lines 25-28; engine/packages/contracts/package.json lines 30-35; engine/packages/typescript-analyzer/package.json lines 13-16; engine/tests/architecture/src/lib.rs line 40 (\"pub const MATRIX\") and line 92 (\"FORBIDDEN_IN_INNER_LAYERS\"); golden files under engine/tests/fixtures. ADR-0013 line 54 admits it for one check: \"A pull request can edit the workflow to make it pass, and until code-owner review is required, only review catches that.\" The same holds for every required check, not only source-branch.",
+    "gap": "For the pull_request event GitHub runs the workflow files of the pull request's merge commit, so a change can alter the judge in the same pull request as the code being judged. Ways the result stays green, none of which needs any right beyond opening a pull request: (a) change a job's steps while keeping its name; (b) add a condition so the job is skipped: GitHub reports a skipped job as Success and it satisfies a required check; (c) move the name to another job or another workflow file, since the ruleset only knows the name and that GitHub Actions reported it; (d) rename or drop a matrix entry while a trivial job takes over the old name (without such a replacement a renamed check stays 'Expected' and blocks, which is the safe direction); (e) change a package script, a tsconfig include list, MATRIX in the architecture test, the dependency matrix or dependency-cruiser rules, an expected.json golden file, or mark a failing Rust test #[ignore]. With D01, nothing but the maintainer's attention separates these from a normal diff. Note also that ci.yml has no path or branch filter on pull_request, which is good: a filtered-out workflow would leave required checks pending.",
+    "fix": "Repository file plus one ruleset entry, effective today: add a small guard workflow whose definition is taken from the base branch, not from the pull request. Trigger pull_request_target (types opened, synchronize, reopened, edited, labeled, unlabeled), permissions limited to pull-requests: read, no checkout and no execution of anything from the pull request; it only asks the API for the list of changed paths and fails when any rule path is touched (the CODEOWNERS list extended as in D05) unless the maintainer has applied a specific label. Make its job name a required check in both rulesets. This is safe use of pull_request_target because no pull request code or text is executed; ADR-0013 rejected that trigger for a different design (running the policy itself with base rights). It does not stop a determined maintainer, but an AI-written change can no longer alter a rule file and merge on green without an explicit human step. Stronger, later: organization-level required workflows, which contributors cannot edit (already listed as deferred in ADR-0013 line 48). Works best together with D01's machine account, so that the label can only be applied by a different identity from the author.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks",
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows",
+      "https://docs.github.com/en/actions/reference/security/secure-use"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D03",
+    "title": "Promotion to main relies on an 'Always' bypass that switches off every rule of protect-main, and nothing checks that the pushed commit is a green commit of development",
+    "severity": "medium",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "engine/docs/adr/0013-branch-promotion-and-rule-ownership.md line 29: \"A maintainer on the `protect-main` bypass list, with bypass mode **Always**, updates it with a fast-forward push ... The bypass must be **Always**, not \\\"For pull requests only\\\"\". Line 53 claims: \"`main` always equals a reviewed, CI-green commit of `development`\". protect-main in each live-rulesets.json holds deletion, non_fast_forward, required_linear_history, pull_request and required_status_checks in one ruleset, so one bypass entry covers all of them. bypass_actors is not visible in the public API output, so the actual list and mode are not verified.",
+    "gap": "1. A bypass applies to a whole ruleset. An actor on the protect-main list in mode Always can push any commit to main: one that is not on development, one whose checks failed or never ran, a non-fast-forward (force) update, or a deletion. 2. No file or setting checks the three properties the ADR promises (commit is reachable from development, required checks green on that exact commit, fast-forward only); they rest on typing the right command. 3. Any tool that runs with the maintainer's credentials inherits the same bypass; if the AI tooling uses the maintainer's token, it can do everything in step 1 (which credentials the tooling uses cannot be seen from files). 4. If the bypass is granted to a role (for example Repository admin) instead of a named user, every future admin inherits it. ADR-0009 line 60 still says both branches accept changes \"through pull requests only\"; ADR-0013 refines this, but the live protection of main is weaker than either text suggests.",
+    "fix": "GitHub settings (owner only): split protect-main into two rulesets that both target refs/heads/main. Ruleset A, with an empty bypass list: deletion, non_fast_forward, required_linear_history, and required_status_checks for the CI checks (not source-branch). Ruleset B, with the promoting maintainer as the only bypass actor: the pull_request rule and the required check source-branch. Rulesets on the same branch are combined, and a bypass belongs to one ruleset, so the promoter then bypasses only the pull-request requirement; a force push, a deletion, or a commit without green checks is still refused. The push CI on development already produces check runs with the required names on the promoted commit (ci.yml 'on: push: branches: [main, development]'); D10 must be fixed so those runs complete. Test the first promotion after the change, because GitHub's documentation does not spell out how required checks are evaluated for a direct push. Also name a user, not a role, as bypass actor. Repository file, optional: a job on push to main that fails loudly when the new head is not an ancestor of origin/development; it only detects honest mistakes, since the pushed commit carries its own workflow.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets",
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository",
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "D04",
+    "title": "The pull-request route into main is still open and would split the histories again; source-branch approves exactly the pull request ADR-0013 says must never be merged",
+    "severity": "medium",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": ".github/workflows/branch-policy.yml lines 34-35 (identical in all three): \"elif [ \\\"$HEAD_REF\\\" = \\\"development\\\" ] && [ \\\"$HEAD_REPO\\\" = \\\"$THIS_REPO\\\" ]; then echo \\\"OK: $HEAD_REPO:$HEAD_REF -> main\\\"\". protect-main, rule pull_request: \"allowed_merge_methods\": [\"squash\", \"rebase\"]; rule required_status_checks: \"strict_required_status_checks_policy\": false. ADR-0013 line 18: \"Even a correct `development` -> `main` pull request is merged by squash or rebase. Both create new commits that `development` does not have, so the histories split on every promotion.\" and line 42 (alternative rejected).",
+    "gap": "1. main is the default branch, so new pull requests target it by default, and a pull request from development into main looks like the natural way to promote. 2. source-branch passes for it, the CI checks pass, zero approvals are needed, and the merge button offers only squash or rebase. 3. Either method writes new commit IDs to main (GitHub's rebase-and-merge always rewrites the commits, even when a fast-forward would be possible), so main and development diverge exactly as in the 2026-11-27 incident, and the repair is again a forced update with protection disabled. 4. Separately (not confirmed by documentation): check results are attached to a commit, not to a pull request. If the same head commit is used by two pull requests, one into development and one into main, a later source-branch run triggered from the development pull request (any 'edited' event) reports success on that commit and may satisfy the requirement shown on the pull request into main. The workflow has no concurrency group, so two runs for one commit can also finish out of order.",
+    "fix": "Repository file: make source-branch fail for every pull request whose base is main, with a message that main is promoted by fast-forward push only (ADR-0013 decision 2), and add a concurrency group keyed on the pull request number. This removes the approved-but-harmful path and makes point 4 moot for pull requests into main only if combined with the setting below. GitHub setting (owner only): add the 'Restrict updates' rule to protect-main (in ruleset B of D03), so only the bypass actor can move main at all and a merge button on a pull request into main does nothing for anyone else. Update ADR-0013 decision 3 to match.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github",
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets",
+      "https://docs.github.com/en/rest/checks/runs",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D05",
+    "title": "CODEOWNERS leaves out files that decide what the required checks run: lockfiles, per-package manifests and tsconfig files, the manifest that points at the vendored tarball, and build configuration",
+    "severity": "medium",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "Engine: .github/CODEOWNERS lines 26 and 30 own only \"/packages/contracts/scripts/\" and \"/packages/typescript-analyzer/scripts/\", while ci.yml lines 128-134 and 162-168 run npm scripts defined in packages/contracts/package.json (lines 28-37) and packages/typescript-analyzer/package.json (lines 12-18), and lines 32, 70, 93, 125, 160 depend on \"packages/typescript-analyzer/package-lock.json\" and \"packages/contracts/package-lock.json\". Cargo.lock (ci.yml uses --locked on lines 37, 38, 74, 98, 109) has no owner; neither do the tsconfig files named in those scripts (\"tsc -p tsconfig.json\", \"tsc -p tsconfig.build.json\"), packages/typescript-analyzer/src/ (the analyzer the semantic tests execute), nor crates/adapters/codeatlas-protocol/tests/contract_compatibility.rs (ci.yml lines 111-112 name it as the schema compatibility test). Platform: CODEOWNERS owns \"/package.json\" and \"/packages/contracts/vendor/\" but not pnpm-lock.yaml (ci.yml lines 26 and 42: \"pnpm install --frozen-lockfile\"), not packages/*/package.json or apps/*/package.json (each holds the \"typecheck\" script that root line 12 runs with --if-present, see D09), not their tsconfig.json files, and not packages/contracts/package.json, whose line 15 is the pin itself: \"codeatlas-engine-contracts\": \"file:vendor/codeatlas-contracts-0.1.0.tgz\". VS Code: CODEOWNERS owns \"/package.json\" and \"/tsconfig.json\" but not package-lock.json (ci.yml lines 25 and 41: \"npm ci\"), not webview-ui/tsconfig.json (package.json line 25: \"tsc -p webview-ui/tsconfig.json\"), and not src/README.md, which ci.yml line 31 names as the import matrix (\"imports must match src/README.md\"). In no repository are these owned if they are added later: .npmrc, a pnpmfile (.pnpmfile.cjs/.mjs), .cargo/config.toml, clippy.toml, rustfmt.toml, .vscodeignore.",
+    "gap": "ADR-0013 decision 4 says CODEOWNERS \"lists the paths that define its rules\". The listed patterns are syntactically right and match the folders they name (a leading slash anchors at the root and a trailing slash covers everything below), but the list is incomplete: (1) a lockfile change swaps the code that every check executes and, for the two consumers, carries the recorded hash of the vendored tarball; (2) a per-package manifest or tsconfig change can turn a type check or a generated-code check into a no-op without touching an owned file; (3) in the platform, the dependency line that selects the vendored artifact can be pointed at a different file or a registry package while the owned vendor folder stays untouched; (4) tool configuration files that do not exist yet can be added without an owner. Today no review follows from ownership anyway (D01), but the same list is what D02's guard and the future code-owner rule will rely on.",
+    "fix": "Repository files. Engine: add /Cargo.lock, /.cargo/, /clippy.toml, /rustfmt.toml, /packages/contracts/package.json, /packages/contracts/package-lock.json, /packages/contracts/tsconfig*.json, /packages/typescript-analyzer/package.json, /packages/typescript-analyzer/package-lock.json, /packages/typescript-analyzer/tsconfig.json, /crates/adapters/codeatlas-protocol/tests/. Platform: add /pnpm-lock.yaml, /.npmrc, /.pnpmfile.*, /packages/contracts/package.json, **/package.json and **/tsconfig*.json. VS Code: add /package-lock.json, /.npmrc, /webview-ui/tsconfig.json, /src/README.md, /.vscodeignore. Owning lockfiles means every dependency change asks for the owner, which is the intent. A CODEOWNERS pattern for a file that does not exist yet is valid and takes effect when the file appears.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D06",
+    "title": "The vendored contract tarball is checked only against a hash that travels in the same pull request, and the engine publishes the reference artifact from every pull request run",
+    "severity": "medium",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "vscode/package.json line 43: \"@codeatlas/contracts\": \"file:vendor/codeatlas-contracts-0.1.0.tgz\"; platform/packages/contracts/package.json line 15: \"codeatlas-engine-contracts\": \"file:vendor/codeatlas-contracts-0.1.0.tgz\". Neither consumer's ci.yml has a step that compares the tarball with anything from the engine (platform ci.yml lines 20-29 and 36-43; vscode ci.yml lines 20-29 and 36-42). engine/.github/workflows/ci.yml lines 136-146: \"The printed SHA-256 must match the vendored copies in codeatlas-platform and codeatlas-vscode (vendor/README.md).\" followed by \"sha256sum ...\" and \"uses: actions/upload-artifact@v7\" with \"name: codeatlas-contracts\"; the job has no condition, and the workflow runs on \"pull_request:\" (line 6) as well as on pushes. ADR-0009 line 35 calls these \"immutable, versioned contract artifacts\"; ADR-0013 line 37: \"as the vendored contract tarball already does by version and hash\".",
+    "gap": "1. The tarball is a binary file: a pull request diff shows only that it changed. 2. Its integrity value sits in the consumer's lockfile (and, per the engine comment, in vendor/README.md), and both can be changed in the same pull request; the lockfiles have no code owner (D05). The install then succeeds and every required check is green. The comparison with the engine's printed SHA-256 is a manual step that no check performs. 3. The tarball's content becomes the types that the engine adapters compile against and code that the extension ships. 4. On the engine side, every pull request run, including runs for pull requests from forks, uploads an artifact with the same name 'codeatlas-contracts' and prints a SHA-256. Someone fetching 'the contracts artifact from CI' can pick up one built from unmerged, unreviewed code, and nothing ties an artifact to main or to a tag. Workflow artifacts also expire (90 days by default), so they are not the immutable artifact ADR-0009 describes. The vendor folders and lockfiles were not in the audit folder, so the format of the recorded hash is not verified.",
+    "fix": "Repository files. Engine: upload the artifact only on pushes to main (or on contracts-v* tags) and put the commit in the artifact name; when DIST-01 lands, attach the tarball to a release for the tag and add a build provenance attestation (the job then needs id-token: write and attestations: write for that step only). Consumers: add a required-check step that computes the SHA-256 of the vendored tarball and compares it with a value kept in one owned file (for example vendor/SHA256SUMS, owned through the existing vendor patterns), and that fails if the archive holds anything outside package/dist, package/schemas and package/package.json or if that package.json declares install scripts; once the engine attests releases, replace the pinned value with 'gh attestation verify' against the engine repository. Own the lockfiles and the platform's packages/contracts/package.json (D05).",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/concepts/security/artifact-attestations",
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository",
+      "https://docs.npmjs.com/cli/v11/commands/npm-ci"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D07",
+    "title": "Every action is referenced by a movable major tag, including two third-party actions that run in required checks",
+    "severity": "medium",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "engine/.github/workflows/ci.yml lines 23, 61, 85, 105, 120, 155 \"uses: actions/checkout@v7\"; lines 26, 64, 87, 108 \"uses: Swatinem/rust-cache@v2\"; lines 28, 66, 89, 121, 156 \"uses: actions/setup-node@v7\"; line 142 \"uses: actions/upload-artifact@v7\". platform/.github/workflows/ci.yml lines 20, 36 \"actions/checkout@v7\"; lines 21, 37 \"uses: pnpm/action-setup@v6\"; lines 22, 38 \"actions/setup-node@v7\". vscode/.github/workflows/ci.yml lines 20, 36 and 21, 37. No Dependabot configuration for github-actions was present in the provided .github folders.",
+    "gap": "A tag can be moved by whoever controls the action's repository, or by someone who compromises it. The next CI run then executes different code inside the jobs that produce the required checks, with no change in these repositories. The damage is limited because every job has only 'contents: read' and no secrets, but that code could still report a required check green without running it, write to the caches that later runs on development and main restore, and alter the contracts tarball that the engine uploads and whose hash consumers are told to trust (D06). Swatinem/rust-cache and pnpm/action-setup are maintained by individuals or a small project, outside GitHub's own organisation.",
+    "fix": "Repository files: replace each tag with the full 40-character commit ID of the reviewed release, with the version in a trailing comment, and add .github/dependabot.yml with the github-actions ecosystem so updates arrive as pull requests (the folder is already owned). GitHub settings (owner only): under Actions, allow only GitHub-authored actions plus the two named third-party actions, and turn on 'Require actions to be pinned to a full-length commit SHA' so an unpinned reference cannot run.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/reference/security/secure-use",
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D08",
+    "title": "The VS Code import bans can be switched off from inside any source file, and they do not see dynamic imports",
+    "severity": "medium",
+    "repositories": ["codeatlas-vscode"],
+    "evidence": "vscode/eslint.config.mjs lines 25-57: the configuration sets no linterOptions (no noInlineConfig, no reportUnusedDisableDirectives: \"error\"); the bans are \"no-restricted-imports\" and \"no-restricted-globals\" on lines 38-39, 46-47 and 54. vscode/.dependency-cruiser.cjs lines 2-3: \"`vscode`, Node and contract import bans are in eslint.config.mjs\"; line 81 exempts vscode from the unresolvable rule (\"pathNot: \\\"^vscode$\\\"\"). package.json line 28: \"check:architecture\": \"npm run lint && npm run check:imports\".",
+    "gap": "1. ESLint honours inline comments such as eslint-disable unless the configuration forbids them. A file under src/core, src/shared, src/presentation or webview-ui can carry such a comment and then import the VS Code API, Node modules or the contract package; the required check 'architecture' stays green. The file is ordinary source with no code owner, so no rule file is touched. AI assistants commonly add such comments to get a lint error out of the way. 2. The ESLint rule covers static imports only, by its own documentation; a dynamic import of 'vscode' from src/core is not reported by ESLint, and dependency-cruiser has no rule for the vscode module (it is only excluded from the unresolvable check). Node built-ins and the contract package are still caught by dependency-cruiser (lines 22-28 and 64-70), so the uncovered case is the VS Code API in the host-free core and in shared/webview code.",
+    "fix": "Repository file (owned): in eslint.config.mjs add a block with linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: \"error\" }; any real exception then has to be made in the owned configuration file. In .dependency-cruiser.cjs add a forbidden rule from ^src/(core|shared)/ and ^webview-ui/ to the module vscode, so the ban is enforced by a tool that also sees dynamic imports.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://eslint.org/docs/latest/use/configure/rules",
+      "https://eslint.org/docs/latest/rules/no-restricted-imports"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D09",
+    "title": "The platform type check silently skips any workspace package that has no typecheck script",
+    "severity": "low",
+    "repositories": ["codeatlas-platform"],
+    "evidence": "platform/package.json line 12: \"typecheck\": \"pnpm -r --if-present typecheck\". Each package defines its own script, for example platform/packages/domain/package.json line 17: \"typecheck\": \"tsc -p tsconfig.json\". tests/architecture/check-manifests.ts lines 36-51 check the package name and the @codeatlas/* dependencies only, not the scripts.",
+    "gap": "A new package or app added without a typecheck script, or an existing one whose script is removed or renamed, is left out of the required check 'typecheck' with no error. The manifests are not owned (D05), and the manifest check that already walks every workspace folder does not look at scripts. A package's tsconfig.json can likewise narrow its include list. Format checking has the same shape: it covers only the listed extensions (line 17).",
+    "fix": "Repository file (owned): in tests/architecture/check-manifests.ts add a violation when a workspace package that contains a src folder has no scripts.typecheck equal to the expected command (packages/tooling-config is the one allowed exception), and when its tsconfig.json does not extend the shared base. This puts the rule in the required check 'architecture', in an owned file.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://pnpm.io/cli/run"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D10",
+    "title": "Runs on development and main cancel each other, so the commit promoted to main may have no completed run of its own",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "ci.yml lines 11-13 in all three: \"concurrency:\", \"group: ci-${{ github.ref }}\", \"cancel-in-progress: true\"; lines 4-5: \"push:\" / \"branches: [main, development]\".",
+    "gap": "For a push the group is the branch itself. When two pull requests merge into development shortly after each other, the run for the first merged commit is cancelled by the second. The pull request's checks ran on a temporary merge commit, not on the commit that landed, so the cancelled commit ends with no finished run. ADR-0013 decision 6 tags releases on main \"after its CI is green\", and the fix for D03 needs green check runs on the exact commit being promoted. The engine's macOS and Windows jobs are slow enough for this to happen in practice.",
+    "fix": "Repository file: cancel only superseded pull request runs, for example cancel-in-progress: ${{ github.event_name == 'pull_request' }}, so every commit on development and main gets a complete result.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D11",
+    "title": "Dependency install steps run third-party install scripts next to a stored token, and the pnpm version is pinned without a hash",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "engine/.github/workflows/ci.yml lines 34, 72, 95, 126, 161 \"run: npm ci\"; vscode/.github/workflows/ci.yml lines 25 and 41 \"- run: npm ci\"; every checkout step (\"uses: actions/checkout@v7\") is used without \"persist-credentials: false\". platform/package.json line 7: \"packageManager\": \"pnpm@11.28.11\" (no +sha512 suffix). By contrast engine/packages/contracts/scripts/consumer-test.mts line 51 already passes \"--ignore-scripts\".",
+    "gap": "npm runs the install scripts of dependencies by default, and Cargo runs build scripts and procedural macros of dependencies during the Rust jobs. checkout leaves the job token available to later steps unless told not to. That token is read-only on a public repository and there are no secrets, so the direct loss is small; the realistic effect of a bad dependency version is the same as in D07: a falsified check result, a poisoned cache entry on development or main, or an altered contracts tarball. pnpm blocks dependency build scripts unless allowed in pnpm-workspace.yaml (which is owned), so the platform is in better shape, but a pnpmfile would still run and has no owner (D05), and the pnpm binary itself is fetched by version only.",
+    "fix": "Repository files (owned): use npm ci --ignore-scripts in the engine and VS Code jobs (the current devDependencies listed in the manifests are pure JavaScript tools; confirm the first run), add persist-credentials: false to every checkout step, and add the +sha512 integrity suffix to packageManager in the platform.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.npmjs.com/cli/v11/commands/npm-ci",
+      "https://pnpm.io/settings/build",
+      "https://docs.github.com/en/actions/reference/security/secure-use"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D12",
+    "title": "No tag ruleset is visible, although ADR-0013 says release tags are immutable and may only be created by the bypass list",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "Each live-rulesets.json contains exactly two rulesets, both with \"target\": \"branch\" (protect-development, protect-main). ADR-0013 line 36: \"Tags are immutable. A tag ruleset for `v*` and `contracts-v*` blocks updates and deletion, and only the bypass list may create them.\" The audit brief describes the file as the branch rulesets, so a tag ruleset may have been left out of the export.",
+    "gap": "If no tag ruleset exists, anyone with write access (later: every collaborator and every tool using their credentials) can create, move or delete v* and contracts-v* tags. ADR-0013 line 37 tells users to rely on tags for stable code, and D06's fix ties the contract artifact to a contracts-v* tag. No release has been made yet (versions are 0.0.0 and 0.1.0), so nothing depends on a tag today.",
+    "fix": "GitHub setting (owner only), before the first release: in each repository create a ruleset with target tag for refs/tags/v* and, in the engine, refs/tags/contracts-v*, with the rules Restrict creations, Restrict updates, Restrict deletions and Block force pushes, and the releasing maintainer as the only bypass actor. Anyone with read access can then confirm it through the public rulesets API.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets",
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "D13",
+    "title": "Settings and files that will be wrong the day a second maintainer joins",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "live-rulesets.json, both rulesets in all three repositories, rule pull_request: \"dismiss_stale_reviews_on_push\": false, \"require_last_push_approval\": false. .github/CODEOWNERS lines 4-5: \"replace @Khoiiminh with the core team (for example @codeatlas/core) and turn on \\\"Require review from Code Owners\\\" in both rulesets\". ADR-0013 line 31 (decision 4) plans only \"Require review from Code Owners\" with at least one approval.",
+    "gap": "The plan in ADR-0013 names one switch. With only that switch: (1) an approval stays valid when commits are added afterwards, so reviewed work can be replaced by unreviewed work before merge; (2) the person who pushed the last commit is not excluded from being the approver of record for that push; (3) if CODEOWNERS still names the single user, every pull request that user authors and that touches a rule file can never get a code-owner approval, which pushes towards using a bypass; a team owner needs an organization, and teams must be given explicit write access to count; (4) a bypass granted to a role instead of a person is inherited by the new maintainer, including the Always bypass on main (D03); (5) the new maintainer's write access lets them push branches whose workflow changes run under the same check names (D02) and create or move tags (D12).",
+    "fix": "GitHub settings (owner only), at the moment the second maintainer is added, in both rulesets: required_approving_review_count 1, require_code_owner_review true, dismiss_stale_reviews_on_push true, require_last_push_approval true; bypass lists reviewed and reduced to named people. Repository file: CODEOWNERS updated in the same step to a team (after the move to an organization) or to both users. Add these four settings to ADR-0013 decision 4 so the plan is complete. If D01's machine account is adopted, most of this is already in place.",
+    "works_with_one_maintainer": false,
+    "sources": [
+      "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets",
+      "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D14",
+    "title": "New CI jobs are not required until the owner edits two rulesets by hand, and the only determinism check in the engine is not required",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "Required contexts are listed one by one in each ruleset (engine: rust, architecture, typescript-analyzer, contracts, portability (windows-latest), portability (macos-latest), plus source-branch on main; platform: typecheck, architecture; vscode: build, architecture). engine/.github/workflows/ci.yml lines 44-45: \"renaming the job or an entry renames the checks, and the rulesets must follow\"; lines 76-79: benchmark is \"Not a required check ... It fails only if the parallel and single-threaded results differ or a count is wrong.\" Platform and VS Code workflows contain no test step at all (platform ci.yml lines 26-29 and 42-43; vscode ci.yml lines 25-29 and 41-42).",
+    "gap": "1. A job added to a workflow (for example the first test job in the platform or the extension) blocks nothing until someone adds its name to both rulesets of that repository; a red result on it can be merged past. There are six hand-maintained lists across the three repositories. 2. The engine's benchmark job carries a correctness assertion (parallel and single-threaded results must agree) but is deliberately not required, so a pull request that breaks that property can merge. 3. In the platform and the extension, the required checks cover types, formatting and import rules only; green says nothing about behaviour. This reflects the project's early stage, but it should be a known limit of what the green tick means for AI-written code.",
+    "fix": "Repository file: add one final job per workflow (for example 'ci-ok') that lists every other job in needs, runs with if: always(), and fails unless each needed result is exactly success (a skipped or cancelled result must fail it, see D02). Require only that job (plus source-branch on main) in the rulesets. New jobs then become required by a change to an owned file instead of a settings change, and the matrix names no longer have to be mirrored in settings. Move the engine's parallel-versus-single-thread assertion into a small test that runs in the required rust job, leaving only the timing in the benchmark job.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "D15",
+    "title": "No automated dependency update or vulnerability check appears in the provided files",
+    "severity": "low",
+    "repositories": ["codeatlas-engine", "codeatlas-platform", "codeatlas-vscode"],
+    "evidence": "The provided .github folders hold only CODEOWNERS and the two workflows; no dependabot.yml or Renovate configuration was provided, and no workflow step runs an advisory check (no cargo audit, cargo deny, npm audit or pnpm audit in any ci.yml). Versions are pinned exactly in the manifests (for example platform/package.json lines 21-24, engine Cargo.toml lines 47-57) and installs are locked (--locked, npm ci, --frozen-lockfile). Whether Dependabot alerts or security updates are enabled is a repository setting that files do not show, and the folder may not contain every file under .github.",
+    "gap": "Exact pins and locked installs are sound, but with no update rule the pinned versions only move when someone (in practice an AI assistant) edits a manifest and lockfile by hand, in a diff that is hard to review and has no owner (D05). Known-vulnerable versions are not flagged by any check. There is also nothing that delays adoption of a version published minutes ago.",
+    "fix": "Repository file (owned folder): add .github/dependabot.yml for cargo, npm (each package directory) and github-actions, weekly, grouped, with a cooldown of several days for new releases; do not add any auto-merge. GitHub settings (owner only): enable Dependabot alerts and security updates. Dependabot pull requests then go through the same required checks and, after D01, the same approval.",
+    "works_with_one_maintainer": true,
+    "sources": [
+      "https://docs.github.com/en/actions/reference/security/secure-use",
+      "https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference"
+    ],
+    "confidence": "unconfirmed"
+  }
+]
