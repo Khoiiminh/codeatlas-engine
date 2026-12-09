@@ -1,0 +1,168 @@
+[
+  {
+    "id": "K01",
+    "title": "A thread counts by its hidden marker alone, so an edited or look-alike comment passes as a review",
+    "severity": "high",
+    "where": "gate.mjs: threads() (lines 402-426), requestReviews() (lines 553-563), MARKER (line 261), THREADS (lines 292-308). Same file in all three repositories.",
+    "problem": "threads() accepts any thread whose first comment was written by the bot `github-actions` and ends with the marker line. It does not look at the rest of the text, and it does not ask whether the comment was edited. The marker is an HTML comment, so readers never see it. Two sequences follow. (1) Edit: the reviewer resolves the thread for a harmless change to an area. New, unread changes to that area are pushed, and the gate opens a second thread. Anyone with write access who is not a reviewer edits the first comment of the old, resolved thread and puts the new fingerprint in its marker, then edits the new thread's marker to any other value and selects Re-run jobs. GitHub keeps `github-actions` as the author of an edited comment, so the gate finds a thread for the new changes that a reviewer resolved, passes, and deletes the real request. No listed reviewer ever saw the new changes. (2) Look-alike: every job with `pull-requests: write` in any workflow writes as the same bot, including a `pull_request` workflow that a branch of this repository adds in an early push and removes in a later one. Such a job can open a thread whose visible text says there is nothing to review and whose hidden marker carries the fingerprint of a critical area. While that thread is open the gate opens no request of its own (`own.every(resolved)` is false), so the reviewer resolves a thread that showed none of the changes, and the gate passes.",
+    "proof": "Ran `node _trials/probe.mjs` against the unchanged gate (output in _trials/probe-output.txt, section \"requestReviews: what counts as a review\"). Control: new changes with only the old resolved thread: \"gate waits\", one new request. Old resolved thread with the marker rewritten: \"GATE PASSES\", and the gate deletes the real request. Thread by `github-actions` with the text \"nothing to review here\" and the hidden marker, resolved by the reviewer: \"GATE PASSES\". Same thread still open: the gate opens nothing of its own (writes: []). GitHub's documentation says that anyone with write access can edit comments on pull requests, and its GraphQL reference lists `author` and `editor` as separate fields of a review comment, with `lastEditedAt`.",
+    "fix": "In THREADS, also request `lastEditedAt` for the first comment. Count a thread only if `lastEditedAt` is null and its body equals `threadBody(request)` for the request it covers. Update QUERY in the test, and add tests for an edited comment and for a comment with the right marker and other text. Then repeat setup step 2, to see that GitHub stores the body unchanged.",
+    "sources": [
+      "https://docs.github.com/en/communities/moderating-comments-and-conversations/managing-disruptive-comments",
+      "https://docs.github.com/en/graphql/reference/pulls"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K02",
+    "title": "Re-running a run from before `main` moved judges the pull request by the old rules, and that result replaces a newer failure",
+    "severity": "medium",
+    "where": "workflows/critical-review.yml lines 44-47 (checkout without `ref`), README.md step 3 and the paragraph \"The gate uses main's copy of everything here\".",
+    "problem": "A re-run uses the `GITHUB_SHA` of the original event. For `pull_request_target` that is the commit `main` had when the run first started, and the checkout without `ref` takes that commit. So a re-run reads the gate.mjs and rules.json of that day, not today's. Sequence: pull request 5 changes a file that is `ordinary`, and run R1 passes. A second pull request moves that file into a critical area (or removes a reviewer, or repairs a fault in gate.mjs); it is merged and `main` moves forward. As the README says, someone edits the title of pull request 5: run R2 uses the new rules, opens a thread and fails. Anyone with write access now opens R1 and selects Re-run jobs. R1 runs with the old rules and passes, and it is the newest `critical-review` result for the same commit. The open thread from R2 can be resolved by the pull request's author, because the branch rule does not ask who resolved it. The pull request can be merged without a listed reviewer. The same happens by accident when a reviewer follows step 3 (\"select Re-run jobs\") on a run that started before `main` moved. Runs can be re-run for 30 days.",
+    "proof": "GitHub's documentation: a re-run \"will also use the same GITHUB_SHA (commit SHA) and GITHUB_REF (git ref) of the original event\", and for `pull_request_target` `GITHUB_SHA` is the \"Last commit on default branch\". critical-review.yml checks out without `ref` (its comment: \"No `ref`: this checks out the default branch\"). That a re-run's result counts for the same commit is what README step 3 itself relies on. I could not run this on GitHub.",
+    "fix": "In critical-review.yml give the checkout `ref: ${{ github.event.repository.default_branch }}`, so every run and re-run reads the newest gate.mjs and rules.json of `main`. Correct the comment above it, and say in the README that Re-run jobs keeps only the old workflow file.",
+    "sources": [
+      "https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs",
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows",
+      "https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K03",
+    "title": "A pull request from a fork can also bring its own job named `critical-review`; the README limits this to people with write access",
+    "severity": "medium",
+    "where": "README.md, \"Limits\", last item; rules.json `branchRules.*.checks`; ci.yml and branch-policy.yml (`on: pull_request` runs the pull request's own workflow files).",
+    "problem": "The rulesets require the check `critical-review` from GitHub Actions by name only. Workflows that run on `pull_request` come from the pull request itself, also for a fork. A fork's pull request can therefore add a workflow with a job named `critical-review` that always succeeds; GitHub Actions reports it on the same commit as the real one. The author of a pull request may also resolve its threads, so the rule \"resolved review threads\" is met too. The README says that \"People with write access can still get around it on purpose\"; in fact anyone who can open a pull request can try, once their workflows run without approval (by default only first-time contributors need approval). The maintainer then sees two results with the same name. I could not confirm which of them GitHub uses for the required check.",
+    "proof": "Reasoning from the workflow triggers and the documentation: a pull request's author can resolve its conversations; GitHub's page on required checks only says that a check and a commit status with the same name must both pass, and says nothing about two check runs with one name. `gate.mjs check` would report the second job, but it runs from the pull request's copy. Not tried on GitHub.",
+    "fix": "Change the README limit to \"anyone who can open a pull request\". In Settings > Actions > General, require approval for all external contributors, and before merging a fork's pull request check that it adds no workflow and that the green `critical-review` belongs to the workflow \"Critical review\". Add \"two results named critical-review\" to the throwaway test in setup step 2, to learn which one GitHub uses.",
+    "sources": [
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request",
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks",
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "K04",
+    "title": "Engine: the limits that protect against untrusted source files are in files classified as `ordinary`",
+    "severity": "medium",
+    "where": "engine/.github/critical-review/rules.json, `ordinary`: /crates/adapters/codeatlas-parser-treesitter/src/symbols/mod.rs, symbols/namespaces.rs, modules.rs (and the other symbols files); also /packages/typescript-analyzer/src/analysis/positions.ts and /crates/adapters/codeatlas-protocol/src/version.rs.",
+    "problem": "The area `untrusted-input` asks: \"Is every size, count and time limit still applied before the content is used?\" and says this code must not let an analysed repository \"crash or fill the engine\". Of the parser crate only `src/lib.rs` is in that area. The symbol limit (`max_symbols`, `SymbolLimit::Count`), `MAX_NAMESPACE_DEPTH = 32` and the rule that the walk uses explicit stacks instead of recursion are in `symbols/mod.rs`, `symbols/namespaces.rs` and `modules.rs`, which are `ordinary`. A pull request that removes the symbol limit or makes the walk recursive opens no thread. Two smaller cases: `positions.ts` computes the positions that `core-rules` promises to be exact (the engine's counterpart `text.rs` is critical), and `version.rs` holds the protocol version and decides which clients are compatible.",
+    "proof": "Read the files: symbols/mod.rs lines 19-20 (\"The walk uses explicit stacks, not recursion, so deeply nested input cannot overflow the stack\"), line 48 (`MAX_NAMESPACE_DEPTH`), lines 213-278 (symbol limit); modules.rs lines 22-23; namespaces.rs lines 28-32. `node _trials/probe.mjs` lists them under \"engine: ordinary files (33)\". The tests in `tests/robustness.rs` and `tests/symbol_robustness.rs` cover known cases, and changes to them are critical, but a removed limit for a case they do not cover passes.",
+    "fix": "Replace `/crates/adapters/codeatlas-parser-treesitter/src/lib.rs` in `untrusted-input` with `/crates/adapters/codeatlas-parser-treesitter/src/`, and remove that crate's seven files from `ordinary`. Add `positions.ts` to `core-rules` and `version.rs` to `local-access` or `contracts`. Update CODEOWNERS with the same patterns.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K05",
+    "title": "A passed check stays green when a reviewer reopens a thread; anyone may resolve it again",
+    "severity": "low",
+    "where": "README.md steps 2-3 and \"Limits\", second item; gate.mjs requestReviews().",
+    "problem": "The result belongs to the commit and changes only when the gate runs again. Sequence: the reviewer resolves every thread and selects Re-run jobs; the check passes. The reviewer then finds a mistake, selects Unresolve conversation and replies, as step 2 says (\"reply in the thread and leave it open\"). The pull request's author, or an assistant with any account that has write access, resolves the thread. No run starts. The check is still green and every thread is resolved, so the pull request can be merged (at once, if auto-merge is on). The README mentions that no run starts when a thread is resolved, but not that reopening a thread does not withdraw the review.",
+    "proof": "Code: the gate reads thread state only inside requestReviews(), and critical-review.yml starts on `opened, reopened, synchronize, edited` only. Documentation: a conversation can be resolved by whoever opened the pull request or has write access. Not tried on GitHub.",
+    "fix": "Add to step 2 of the README: \"If you reopen a thread after the check passed, select Re-run jobs again, so that the check fails until you resolve it.\" Leave auto-merge off in the repository settings.",
+    "sources": [
+      "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K06",
+    "title": "Setup step 2 expects the check to pass before step 3 has made that possible",
+    "severity": "low",
+    "where": "README.md, \"One-time setup\", steps 2 and 3; gate.mjs pullRequest() lines 605-625.",
+    "problem": "Step 2 says of the throwaway pull request: \"After you resolve the thread and select Re-run jobs, it passes.\" Step 3 then adds `critical-review` and `ci-ok` to the rulesets and says: \"Until this step is done, critical-review and branch-rules fail and say what is missing.\" Both cannot be true. The `pull-request` command always adds the branch-rule comparison, so during step 2 the check fails whatever the reviewer does. An owner who follows the steps sees a failure where the README promises a pass, and cannot tell a broken gate from a correct one.",
+    "proof": "Ran `node _trials/setup-order.mjs` (output in _trials/setup-order-output.txt): the unchanged engine gate, with the thread resolved by the listed reviewer. With every check required: exit 0. With `critical-review` and `ci-ok` not yet required: exit 1, \"`development`: the check `critical-review` is not required from GitHub Actions\" and three more lines.",
+    "fix": "In step 2 write: \"it fails only with 'the check ... is not required from GitHub Actions'\", and move the three bullets about passing and failing after step 3.",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K07",
+    "title": "`workflowProblems` misses second reporters of a required check and a `ci-ok` that cannot fail, and refuses some valid workflows",
+    "severity": "low",
+    "where": "gate.mjs jobsOf() (lines 710-724) and workflowProblems() (lines 735-779).",
+    "problem": "The check reads YAML by line patterns. It passes, although a second job reports the required check `ci-ok` (or `critical-review`), when that job writes its name as `name: ci-ok # note`, `\"name\": ci-ok`, `name : ci-ok`, a folded scalar, `name: \"ci\\x2dok\"`, an alias, or indents its keys by six spaces instead of four. It passes when the workflow has `defaults: run: shell: bash -c true {0}` above `jobs:`: `ci-ok` is then exactly as expected but its script never runs, so it succeeds when a needed job failed. It passes for `\"continue-on\\x2derror\": true`. It also passes when the matrix of `portability` no longer has `macos-latest` (that required check is then never reported and stays pending). In the other direction it refuses valid workflows: a comment after a job id or after a required job's name, a section after `jobs:`, a commented job after `ci-ok`, `needs` as a block list, a tab or the words `continue-on-error` inside a script, and a job in another workflow named only by an expression. Those cases fail safely and can be reformatted. Because this check runs from the pull request's own copy, it only guards against mistakes; that is why the severity is low.",
+    "proof": "Ran `node _trials/probe.mjs` with the engine's real workflows and rules (output in _trials/probe-output.txt, three sections starting \"workflowProblems:\"). The baseline, a plain second job named `ci-ok`, is reported. The eight name variants, the workflow-level `defaults.run.shell` and the escaped `continue-on-error` each print \"PASSES (no problem reported)\". The eight valid layouts each print \"reports\".",
+    "fix": "In jobsOf(), throw unless every non-empty, non-comment line of a job starts with at least four spaces and its first key line with exactly four. In workflowProblems(), throw on any line that matches /^\\s*[\"']?name[\"']?\\s*:/ at job level but is not `    name: <plain text or ${{ }}>` without `#`, quotes with a backslash, `&`, `*`, `>` or `|`; report a top-level `defaults:`; and look for `continue-on-error` after removing quotes and decoding backslash escapes. Add each case to the test.",
+    "sources": [
+      "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K08",
+    "title": "A thread does not say which version of the files it stands for",
+    "severity": "low",
+    "where": "gate.mjs threadBody() and readingList() (lines 244-276).",
+    "problem": "README step 4 says that a thread always stands for exactly the changes it shows. The visible text shows file names and line counts only; the fingerprint is hidden. Sequence: the reviewer reads the files at commit A. A push to commit B changes the same files; the gate deletes thread A and opens thread B. If the line counts are the same, the two threads look identical, and a reviewer who reloads the page resolves thread B believing it is the one for what they read. The gate then passes for content that nobody read.",
+    "proof": "`node _trials/probe.mjs` prints \"thread body for old and new changes differs only in the hidden marker: true\" for two different contents of one file, and \"thread body names the commit it stands for: false\".",
+    "fix": "Add one visible line to threadBody(): the first seven characters of the head commit, and after each file name the first seven characters of its blob id from `content`, with the words \"Check that Files changed shows this commit\".",
+    "sources": [],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K09",
+    "title": "For binary and very large files a review does not cover the differences, only the new content",
+    "severity": "low",
+    "where": "gate.mjs fingerprint() (lines 183-190), GitHub.files() (lines 371-390); README.md \"A review covers the exact content, mode and differences of an area's files\".",
+    "problem": "The fingerprint holds the patch text and the blob of the head commit. GitHub sends no `patch` for binary files and for very large differences, so for those files nothing of the base side is in the fingerprint. Example in codeatlas-platform or codeatlas-vscode: a reviewer resolves the thread for a new contract archive X that replaces B1. Another pull request changes the archive to B2 on `development`, and this pull request is updated and keeps X. It now replaces B2, not B1, but the fingerprint is the same, so the old review still counts.",
+    "proof": "`node _trials/probe.mjs`: \"GATE PASSES ... binary file: base side differs, head blob the same (patch absent in both)\". GitHub's REST reference lists `patch` as an optional field of a changed file.",
+    "fix": "In files(), read the tree of the pull request's merge base once and add each changed file's base blob id to `content` (or to a new field that fingerprint() includes). Otherwise change the README sentence to \"the exact new content and mode, and the differences where GitHub shows them\".",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/pulls"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K10",
+    "title": "`source-branch` can be made green again by re-running an older run; its comment says this cannot happen",
+    "severity": "low",
+    "where": "workflows/branch-policy.yml lines 20-23 and 34-40.",
+    "problem": "The job reads the base branch from the event (`github.base_ref`). Sequence: a pull request is opened into `development`, and `source-branch` passes. Its base is changed to `main`; the `edited` run fails. Someone re-runs the first run: it repeats the old event with base `development`, passes, and is the newest `source-branch` result for the commit. The comment \"The newest event decides, so an older run cannot report last after the base changed\" is therefore not true; `concurrency` orders new events, not re-runs. The harm is small, because `critical-review` reads the base branch live and still fails for `main`.",
+    "proof": "GitHub's documentation says a re-run uses the same `GITHUB_SHA` and `GITHUB_REF` as the original event; the workflow's own comment (lines 10-13) says that re-running a run \"repeats the old event, base `main` included\". gate.mjs line 540 reads `pull.base.ref` from the API instead. Not tried on GitHub.",
+    "fix": "Correct the comment: \"A re-run repeats its old event, so this check can be stale; `critical-review` reads the base branch live and is the one that decides.\"",
+    "sources": [
+      "https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "K11",
+    "title": "A 422 or 403 answer is always read as \"this file takes no comment\" or \"Dependabot\"",
+    "severity": "low",
+    "where": "gate.mjs GitHub.send() lines 336-343 and openThread() lines 432-443.",
+    "problem": "GitHub documents 422 for creating a review comment as \"Validation failed, or the endpoint has been spammed\". openThread() treats every 422 as a refused file and sends the request again for up to nine other files, which makes a rate limit worse. send() adds the Dependabot hint to every 403 that is not a GET, so a rate limit on the GraphQL request (a POST) tells the reader to edit the title, which does not help. In both cases the check fails safely.",
+    "proof": "Read the code and GitHub's REST reference for \"Create a review comment for a pull request\" (status codes 201, 403, 422).",
+    "fix": "In openThread(), try the next file only when the 422 answer's `errors` name `path`, `line` or `subject_type`; otherwise throw. In send(), add the hint only when the response has no `retry-after` header and `x-ratelimit-remaining` is not 0.",
+    "sources": [
+      "https://docs.github.com/en/rest/pulls/comments"
+    ],
+    "confidence": "confirmed"
+  },
+  {
+    "id": "K12",
+    "title": "Reviewers are known only by login name",
+    "severity": "low",
+    "where": "rules.json `reviewers`; gate.mjs loadRules() line 116 and threads() line 416.",
+    "problem": "The gate compares `resolvedBy.login` with the names in `reviewers`. If a reviewer renames their account, every pull request is blocked until rules.json changes, and that change is itself judged by the old list, so the owner must use the procedure \"If the gate itself is broken\". If GitHub lets someone else take the old name, that person is a listed reviewer; as the author of a pull request from a fork they may resolve its threads.",
+    "proof": "Read the code. I could not open GitHub's page on changing a username (the address I tried answered 404), so the second part is not confirmed.",
+    "fix": "Also request `resolvedBy { databaseId }` and list reviewers in rules.json as name and number, for example `{ \"login\": \"Khoiiminh\", \"id\": 123 }`; compare the number.",
+    "sources": [
+      "https://docs.github.com/en/graphql/reference/pulls"
+    ],
+    "confidence": "unconfirmed"
+  },
+  {
+    "id": "K13",
+    "title": "ADR-0017, which the gate's files cite, is not in the copies",
+    "severity": "low",
+    "where": "README.md line 3 (link to docs/adr/0017-independent-verification-and-critical-review.md on `development`); the first line of gate.mjs, critical-review.yml, branch-rules.yml, branch-policy.yml, CODEOWNERS and dependabot.yml.",
+    "problem": "engine/docs/adr holds 0001 to 0016 without 0017, and platform/docs/adr and vscode/docs/adr do not have it either. If the copies match `development`, the README's link is broken and the decision that these files say they implement cannot be read.",
+    "proof": "Listed engine/docs/adr, platform/docs/adr and vscode/docs/adr, and searched the three `docs` folders for \"0017\": no result. I did not open the repositories on GitHub, so the file may exist there.",
+    "fix": "Add the ADR to codeatlas-engine in the same pull request as these files, or remove the link until it exists.",
+    "sources": [],
+    "confidence": "confirmed"
+  }
+]

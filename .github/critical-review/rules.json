@@ -70,12 +70,14 @@
         "Is a test removed, ignored or skipped, or does it now assert less?",
         "Does a list of known differences grow? Is each new entry explained?",
         "In the scoring tool (`scripts/verification`): could a failure that says nothing about the change now count as caught or invalid, or could a check, a control case or a time limit be skipped?",
+        "In the gate replacement checker (`scripts/gate-replacement`): does a catch require a completed baseline and a named assertion failure? Are startup, syntax, import, timeout and restoration failures kept as harness errors?",
         "In the weekend checks (`scripts/weekend-checks`): could an expected value be left out, a problem with the computer count as caught, or a change that was not checked look as if it was? Can anything but the owner's click start them?"
       ],
       "paths": [
         "/tests/fixtures/",
         "/packages/typescript-analyzer/scripts/",
         "/scripts/verification/",
+        "/scripts/gate-replacement/",
         "/scripts/weekend-checks/"
       ]
     },

@@ -40,6 +40,7 @@ main.rs                                                   @Khoiiminh
 /tests/fixtures/                                          @Khoiiminh
 /packages/typescript-analyzer/scripts/                    @Khoiiminh
 /scripts/verification/                                    @Khoiiminh
+/scripts/gate-replacement/                                @Khoiiminh
 /scripts/weekend-checks/                                  @Khoiiminh
 
 # Changes to existing tests
