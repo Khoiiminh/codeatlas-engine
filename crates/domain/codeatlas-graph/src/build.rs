@@ -224,7 +224,7 @@ fn place(
     let (target, end) = match &relationship.target {
         RelationTarget::Resolved(Endpoint::External(specifier))
         | RelationTarget::Unresolved { specifier, .. }
-            if specifier.is_empty() =>
+            if !codeatlas_core::semantic::valid_module_specifier(specifier) =>
         {
             return Err(DropReason::EmptySpecifier);
         }

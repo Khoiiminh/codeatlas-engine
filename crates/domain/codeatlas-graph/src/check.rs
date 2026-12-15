@@ -152,7 +152,7 @@ pub fn check(nodes: &[Node], edges: &[Edge]) -> Vec<Violation> {
                 }
             },
             EdgeTarget::Unresolved { specifier, .. } => {
-                if specifier.is_empty() {
+                if !codeatlas_core::semantic::valid_module_specifier(specifier) {
                     violation(
                         Invariant::UnresolvedSpecifier,
                         subject,

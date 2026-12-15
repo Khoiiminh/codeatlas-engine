@@ -31,7 +31,7 @@ The reference runner is `run_scenario` in `tests/fixtures/src/lib.rs`. An in-mem
 
 **GraphReader** — `query(snapshotId, GraphQuery)`
 6. Errors are checked in this order: `snapshot_not_found` (unknown id); `snapshot_not_complete` (status is not `complete`); `node_not_found` (the start `nodeId` is not in the snapshot; this check does not apply to `find_symbols`).
-7. `find_symbols`: nodes whose `name` contains `text`, ignoring case, excluding `file` and `external_module` nodes; sorted by `id`; at most `limit`; `edges` is empty.
+7. `find_symbols`: nodes whose `name` contains `text`, ignoring case, excluding `file` and `external_module` nodes; sorted by `id`; at most `limit`; `edges` is empty. Apply locale-independent full Unicode case folding to both strings before substring matching, without Unicode normalization. This includes final sigma (`ς` / `Σ`), expansions (`Straße` / `STRASSE`) and substrings (`loadUserById` / `USER`). Both Rust ports use the shared pure folding rule in `codeatlas-core::text::case_fold`; the inline synthetic scenarios in `sqlite_ports.rs` check independently written expected results against the reference store and SQLite in memory, on disk and after reopening. This clarifies the existing case-insensitive rule; no wire shape or schema version changes.
 8. Traversals start at `nodeId`, with defaults `depth` 1 and `limit` 200:
 
    | Kind | Follows | Direction |

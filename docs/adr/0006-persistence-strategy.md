@@ -50,7 +50,17 @@ Rules:
   - Delivered 2026-11-27 in [`contracts/fixtures/ports`](../../contracts/fixtures/ports/README.md): 6 canonical seed snapshots, 7 `SnapshotStore` and 6 `GraphReader` scenarios, and the written rules both adapters implement (immutability, only finished snapshots are stored, a failed analysis never replaces the latest complete one, list order, query semantics and truncation).
   - An in-memory reference store passes every scenario, and a store that overwrites snapshots fails at least one (`tests/fixtures`, `codeatlas-fixture-tests`).
   - The scenarios are not in the 0.1.0 contract tarball. They ship with the next contract release, before HOST-02 needs them (ADR-0009).
-- LOC-01: SQLite migrations and round-trip tests, with the adapter passing the port fixtures.
+- LOC-01 (12 December 2026, implementation awaiting independent verification): application-owned
+  snapshot records and `SnapshotStore`/`GraphReader` ports; SQLite physical version 1,
+  transactional initialization/save/delete, immutable ids and full rollback journaling.
+  The [storage design](../architecture/sqlite-storage.md) was recorded before implementation.
+  Private serialization and SHA-256 detect changed payloads; reload also runs
+  `Graph::from_parts`. Contract conversion lives in the fixture tooling only.
+  All seven SnapshotStore and six GraphReader scenarios pass in development tests,
+  in memory and on disk. Failure tests cover cancellation, a killed uncommitted writer,
+  SQLite page exhaustion, corrupt bytes/payloads, unsupported databases and failed DDL.
+  No benchmark or independent verification has run. Mapping latency and large-store
+  memory remain unmeasured; the first schema reads validated snapshots in memory.
 - HOST-02: the PostgreSQL adapter passes the same fixtures, with no database-file sync.
 
 ## Related records

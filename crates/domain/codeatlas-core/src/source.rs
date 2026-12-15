@@ -48,7 +48,9 @@ impl RepoPath {
         if path.is_empty() {
             return Err(RepoPathError::Empty);
         }
-        if path.starts_with('/') {
+        if path.starts_with('/')
+            || (path.as_bytes()[0].is_ascii_alphabetic() && path.as_bytes().get(1) == Some(&b':'))
+        {
             return Err(RepoPathError::Absolute);
         }
         if path.contains('\\') {
@@ -386,6 +388,10 @@ mod tests {
         assert_eq!(p("web").join("src").unwrap(), p("web/src"));
         assert_eq!(RepoPath::new(""), Err(RepoPathError::Empty));
         assert_eq!(RepoPath::new("/etc/passwd"), Err(RepoPathError::Absolute));
+        for path in ["D:/sample.ts", "d:sample.ts", "C:", "z:/dir/file.ts"] {
+            assert_eq!(RepoPath::new(path), Err(RepoPathError::Absolute), "{path}");
+        }
+        assert_eq!(p("src/d:sample.ts").as_str(), "src/d:sample.ts");
         assert_eq!(RepoPath::new("web\\src"), Err(RepoPathError::Backslash));
         assert_eq!(RepoPath::new("web/"), Err(RepoPathError::TrailingSlash));
         for bad in ["web//src", "./web", "web/../etc", "web/."] {

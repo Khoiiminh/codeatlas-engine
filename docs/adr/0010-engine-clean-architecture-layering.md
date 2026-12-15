@@ -82,6 +82,12 @@ Scaffold renames: `codeatlas-analysis` → `codeatlas-application`. New crates: 
 - FND-05: `tests/architecture` (`codeatlas-architecture-tests`) asserts the `cargo metadata` crate graph against the matrix and the forbidden-external list, as the required CI job `architecture`. A deliberately introduced violation must fail CI. Verified on 2026-11-24: an adapter-to-adapter edge and `serde_json` in a domain crate fail the test, and an inward-to-outward edge is rejected by Cargo as a cycle.
 - ENG-01/02/04 and LOC-01 each introduce their port in `codeatlas-application` before the adapter.
 - Domain/application unit tests run with in-memory port fakes only.
+- LOC-01 (12 December 2026, implementation): `codeatlas-application::storage` owns the
+  storage records, ports, errors and pure validation. It gains no external dependency
+  or I/O. SQLite, serialization and hashes stay in `codeatlas-storage-sqlite`.
+  The adapter uses graph types through application re-exports. Only `codeatlas-fixture-tests`
+  combines protocol and storage for canonical fixture conversion. No matrix exception
+  was added. The previous SQLite README suggestion of a protocol dependency is corrected.
 
 - 2026-11-29 ([ADR-0017](0017-independent-verification-and-critical-review.md)): the architecture test also reads the source of the domain and application crates. It rejects every part of `std` that is not on a short list (so files, processes, the network, the environment and the console), also in grouped imports, and macros that print or read files. A red team had shown that the check of crate names alone accepts `std::fs` and `std::process` in the domain.
 

@@ -11,6 +11,7 @@ pub mod parse;
 pub mod run;
 pub mod scan;
 pub mod semantic;
+pub mod storage;
 
 pub use analyze::{Analysis, AnalyzeError, AnalyzeOptions, AnalyzeRepository};
 pub use codeatlas_graph::{

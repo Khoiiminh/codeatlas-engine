@@ -33,6 +33,11 @@ use crate::source::RepoPath;
 use crate::symbol::{Symbol, SymbolId, bounded_id};
 use crate::text::{Position, Range, SourceLocation};
 
+/// Both resolved external modules and unresolved targets must name a specifier.
+pub fn valid_module_specifier(specifier: &str) -> bool {
+    !specifier.is_empty()
+}
+
 /// Why a relationship has no target. The wire values are the contract's `UnresolvedReason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnresolvedReason {
