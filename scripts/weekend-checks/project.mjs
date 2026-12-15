@@ -58,7 +58,10 @@ export const READERS = {
         [OTHER_TESTS]: [tests(FIXTURES, "source_fixtures")],
         [COMPILER]: [shared("check:fixtures")],
     },
-    "port scenarios": { [OTHER_TESTS]: [tests(FIXTURES, "port_behaviour")] },
+    "port scenarios": {
+        [ENGINE_TESTS]: [tests(FIXTURES, "sqlite_ports")],
+        [OTHER_TESTS]: [tests(FIXTURES, "port_behaviour")],
+    },
     "symbol cases": { [ENGINE_TESTS]: [tests(PARSER, "symbols")], [COMPILER]: [shared("check:symbol-cases")] },
     "parser cases": { [ENGINE_TESTS]: [tests(PARSER, "cases")], [COMPILER]: [shared("check:parser-cases")] },
 };

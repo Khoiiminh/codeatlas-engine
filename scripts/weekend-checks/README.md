@@ -64,11 +64,11 @@ node scripts/weekend-checks/weekend.mjs list
 | Files          | Engine tests                        | Other Rust tests                                              | Compiler check               |
 | -------------- | ----------------------------------- | ------------------------------------------------------------- | ---------------------------- |
 | Golden files   | Yes                                 | `source_fixtures`: does each entry point to real source text? | `npm run check:fixtures`     |
-| Port scenarios | None. The engine has no storage yet | `port_behaviour`: a simple store that is part of the tests    | None                         |
+| Port scenarios | `sqlite_ports`: SQLite in memory and on disk, with a reopen check | `port_behaviour`: the test reference store | None |
 | Symbol cases   | Yes                                 | None                                                          | `npm run check:symbol-cases` |
 | Parser cases   | Yes                                 | None                                                          | `npm run check:parser-cases` |
 
-- **Engine tests** compare expected results with what the engine really finds. For golden files, they are five Rust test programs: the scanner's `fixtures`, and `symbols`, `fallback`, `semantics` and `graph`. They stop at the first one that fails, and the quickest comes first.
+- **Engine tests** compare expected results with the engine's behavior. For golden files, they are five Rust test programs: the scanner's `fixtures`, and `symbols`, `fallback`, `semantics` and `graph`. They stop at the first one that fails, and the quickest comes first. For port scenarios, `sqlite_ports` checks the real SQLite adapter.
 - **All checks of a kind always run.** If one of them stopped the others, we would not know whether they compare the value too. For example, `source_fixtures` notices many changes without running the engine. That says nothing about whether the engine's answer is compared.
 - **A survivor is a change that no check noticed.** Some checks don't compare every value. For example, the compiler check doesn't compare a file's `language`. So the report also says which checks noticed the changes.
 
@@ -134,7 +134,7 @@ The limits of the jobs add up to 57 minutes. **But GitHub has no limit for a who
 - **A test that fails at random looks like a catch.** Every check must pass twice on data that says the same, but that does not rule this out. Read the messages.
 - The tool knows the messages for many problems with a computer, but not for all of them. An unknown problem that makes a test fail by name would look like a catch. Most of the known messages were tested only as made-up text, not with a really full disk or too little memory.
 - **Each value is changed only once, in one way.** A check that notices this change could still miss a different one. A range like `3:13-3:20` counts as one value. The result shows that the value is compared, **not that it is right.**
-- **The port scenarios are compared only with a simple store that is part of the tests.** Nothing yet shows that a real store would be checked. LOC-01 must add its own tests to `project.mjs`. Until then, a test fails if a new Rust test that reads expected results is not in the list, but it finds only tests that use one of the known names.
+- **The port-scenario readers include the test reference store and the SQLite adapter.** `project.mjs` registers LOC-01's `sqlite_ports` under engine tests and keeps `port_behaviour` under other Rust tests. They are separate checks, so a reference-store failure cannot stop the SQLite check from being tried. The SQLite reader runs every unchanged scenario against an in-memory database and a disk database, then reopens the disk database and checks that it can be listed. Registration does not prove that every changed expectation will be caught. LOC-01's accepted comparison-coverage deferrals remain open until their required milestone coverage. The safety test still fails if a Rust test that reads expected results is missing from the registry; discovery finds only tests that use one of the known names.
 - In a scenario's search results, some changed values and every made-up entry break the schema. The schema test can then notice them even if the store's test does not. `failed` in the result lists all the tests that failed in that program.
 - The weekend checks run only on Linux. CI also runs the same tests on Windows and macOS.
 - Stopping a program and checking the copy can take a few seconds after the time is up. Copying the files is not cut off.
@@ -147,7 +147,7 @@ The limits of the jobs add up to 57 minutes. **But GitHub has no limit for a who
 node --test scripts/weekend-checks/weekend.test.mjs
 ```
 
-They need Git, the pinned Rust and Node versions, and no network. **They never run the weekend checks.** They use small made-up projects, with Node scripts that can fail, hang, crash or leave programs behind, and one small real Rust project. The other tests only read the files in this repository. On 1 December 2026, all 49 passed on Windows with Node 26.13.1, in about 2.5 minutes. **They have never run on Linux.**
+They need Git, the pinned Rust and Node versions, and no network. **They never run the weekend checks.** They use small made-up projects, with Node scripts that can fail, hang, crash or leave programs behind, and one small real Rust project. The other tests only read the files in this repository. On 1 December 2026, all 49 passed on Windows with Node 26.13.1, in about 2.5 minutes. The 15 December PR #23 Linux run passed 48 tests and exposed the missing `sqlite_ports` registration. After registering it as a separate engine check, the local Windows suite passes 49/49; the corrected Linux PR rerun is still pending.
 
 Important parts were also broken on purpose in throwaway copies, on Windows only. Of the 101 breaks, 94 were noticed as planned in the first run. The other 7 needed work:
 
