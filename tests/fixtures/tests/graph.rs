@@ -463,3 +463,80 @@ fn every_fixture_graph_is_valid_contract_data() {
         assert_eq!(type_only, golden_type_only, "[{name}]");
     }
 }
+
+#[path = "sqlite_support/bridge.rs"]
+mod bridge;
+
+#[test]
+fn current_analysis_graphs_preserve_every_mapped_node_edge_and_evidence_after_reopen() {
+    use app::SnapshotStore;
+    use codeatlas_application::{RunContext, storage as app};
+    use codeatlas_fixture_tests::load_seeds;
+    use codeatlas_protocol::analysis as wire;
+    use codeatlas_storage_sqlite::SqliteStore;
+    fn into_app<T: serde::Serialize, U: serde::de::DeserializeOwned>(value: T) -> U {
+        serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap()
+    }
+    let resolver = semantic_support::analyzer().expect("the CI analyzer must be available");
+    for name in ["synchrostream", "monorepo"] {
+        let root = codeatlas_fixture_tests::engine_root()
+            .join("tests/fixtures")
+            .join(name)
+            .join("repo");
+        let analysis = semantic_support::full_analysis(&root, &resolver, 4);
+        let (nodes, edges) = codeatlas_protocol::mapping::graph(&analysis.graph);
+        let diagnostics: Vec<_> = analysis
+            .diagnostics
+            .iter()
+            .map(codeatlas_protocol::mapping::diagnostic)
+            .collect();
+        let mut seed = load_seeds().remove("codeatlas-demo-1").unwrap();
+        seed.nodes = nodes;
+        seed.edges = edges;
+        seed.diagnostics = diagnostics;
+        seed.info.stats = wire::SnapshotStats {
+            files: seed
+                .nodes
+                .iter()
+                .filter(|n| n.kind == wire::NodeKind::File)
+                .count() as u64,
+            nodes: seed.nodes.len() as u64,
+            edges: seed.edges.len() as u64,
+            unresolved_edges: seed
+                .edges
+                .iter()
+                .filter(|e| e.resolution == wire::Resolution::Unresolved)
+                .count() as u64,
+            diagnostics: seed.diagnostics.len() as u64,
+        };
+        assert!(
+            !seed.edges.is_empty(),
+            "{name}: analysis must produce relationships"
+        );
+        let expected = seed.clone();
+        let dto: bridge::Snapshot = into_app(seed);
+        let original: app::Snapshot = dto.into();
+        let dir = tempfile::Builder::new()
+            .prefix("loc01-analysis-")
+            .tempdir()
+            .unwrap()
+            .keep();
+        let path = dir.join("store.sqlite");
+        let store = SqliteStore::open(&path).unwrap();
+        store.save(&original, &RunContext::detached()).unwrap();
+        drop(store);
+        let reloaded = SqliteStore::open(path)
+            .unwrap()
+            .get(&original.info.snapshot_id, &RunContext::detached())
+            .unwrap();
+        assert_eq!(
+            reloaded, original,
+            "{name}: application snapshot round trip"
+        );
+        let wire: wire::Snapshot = into_app(bridge::Snapshot::from(reloaded));
+        assert_eq!(
+            wire, expected,
+            "{name}: every graph field and evidence detail survives"
+        );
+    }
+}

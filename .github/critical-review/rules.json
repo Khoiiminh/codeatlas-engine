@@ -167,7 +167,13 @@
         "Is every value passed to SQL as a parameter, never inserted into the text?",
         "Does reloading run the same graph checks as building?"
       ],
-      "paths": ["/crates/adapters/codeatlas-storage-sqlite/src/"]
+      "paths": [
+        "/crates/adapters/codeatlas-storage-sqlite/",
+        "/crates/application/codeatlas-application/src/storage/",
+        "/tests/fixtures/tests/sqlite_ports.rs",
+        "/tests/fixtures/tests/sqlite_support/",
+        "/docs/architecture/sqlite-storage.md"
+      ]
     },
     {
       "id": "local-access",

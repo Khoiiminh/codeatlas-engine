@@ -154,12 +154,12 @@ impl SnapshotPorts for ReferenceStore {
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT) as usize;
 
         if query.kind == GraphQueryKind::FindSymbols {
-            let text = query.text.as_deref().unwrap_or_default().to_lowercase();
+            let text = codeatlas_core::text::case_fold(query.text.as_deref().unwrap_or_default());
             let mut hits: Vec<_> = snapshot
                 .nodes
                 .iter()
                 .filter(|n| !matches!(n.kind, NodeKind::File | NodeKind::ExternalModule))
-                .filter(|n| n.name.to_lowercase().contains(&text))
+                .filter(|n| codeatlas_core::text::case_fold(&n.name).contains(&text))
                 .cloned()
                 .collect();
             hits.sort_by(|a, b| a.id.cmp(&b.id));

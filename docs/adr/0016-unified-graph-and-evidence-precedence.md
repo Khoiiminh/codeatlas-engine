@@ -82,6 +82,13 @@ ENG-03 gives every symbol a stable id, and ENG-04 resolves imports, calls, refer
 
 ## Implementation and verification
 
+- LOC-01 (12 December 2026, implementation): storage preserves conceptual snapshot
+  records, including legacy fixture edge ids and evidence detail text. Save and
+  reload construct a graph projection and call `Graph::from_parts`; invalid records
+  fail explicitly instead of being discarded. The persisted records are not replaced
+  by that projection. Streaming and mapping-cost measurements remain unmeasured:
+  the owner has not authorized a benchmark. Independent verification is pending.
+
 - 2026-11-28 (ENG-05):
   - `codeatlas-core`: `evidence` (`EvidenceKind`, `AnalyzerName`, `Evidence`, `combine`), `resolution` (`SourcePaths`, `infer_module_target`, `is_package_name`), `ModuleSite` and the file's end in `ParsedSource`, `RelationKind::Contains`, `bounded_id`, `Inventory::diagnostics`, and the codes `CA0001` and `CA3001`.
   - `codeatlas-graph`: `NodeId`, `EdgeId`, `Node`, `Edge`, `Site`, `GraphBuilder`, `Graph`, `check`.

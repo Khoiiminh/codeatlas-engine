@@ -79,6 +79,11 @@ main.rs                                                   @Khoiiminh
 
 # Stored snapshots and migrations
 /crates/adapters/codeatlas-storage-sqlite/src/            @Khoiiminh
+/crates/adapters/codeatlas-storage-sqlite/                @Khoiiminh
+/crates/application/codeatlas-application/src/storage/   @Khoiiminh
+/tests/fixtures/tests/sqlite_ports.rs                    @Khoiiminh
+/tests/fixtures/tests/sqlite_support/                    @Khoiiminh
+/docs/architecture/sqlite-storage.md                    @Khoiiminh
 
 # Who can talk to the engine
 /crates/adapters/codeatlas-protocol/src/jsonrpc.rs        @Khoiiminh

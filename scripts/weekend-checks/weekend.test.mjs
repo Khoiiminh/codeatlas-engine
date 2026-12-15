@@ -606,7 +606,7 @@ test("each kind of file has its checks, and they are the ones that CI runs", () 
         Object.entries(READERS).map(([kind, checks]) => [kind, Object.keys(checks)]),
         [
             ["golden files", ["engine tests", "other Rust tests", "compiler check"]],
-            ["port scenarios", ["other Rust tests"]],
+            ["port scenarios", ["engine tests", "other Rust tests"]],
             ["symbol cases", ["engine tests", "compiler check"]],
             ["parser cases", ["engine tests", "compiler check"]],
         ],
@@ -636,6 +636,14 @@ test("each kind of file has its checks, and they are the ones that CI runs", () 
     assert.deepEqual(
         READERS["golden files"][OTHER_TESTS].map(({ target }) => target),
         ["source_fixtures"],
+    );
+    assert.deepEqual(
+        READERS["port scenarios"][ENGINE_TESTS].map(({ folder, target }) => `${folder} ${target}`),
+        ["tests/fixtures sqlite_ports"],
+    );
+    assert.deepEqual(
+        READERS["port scenarios"][OTHER_TESTS].map(({ folder, target }) => `${folder} ${target}`),
+        ["tests/fixtures port_behaviour"],
     );
 });
 
