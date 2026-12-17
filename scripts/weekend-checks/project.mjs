@@ -59,7 +59,7 @@ export const READERS = {
         [COMPILER]: [shared("check:fixtures")],
     },
     "port scenarios": {
-        [ENGINE_TESTS]: [tests(FIXTURES, "sqlite_ports")],
+        [ENGINE_TESTS]: [tests(FIXTURES, "sqlite_ports"), tests(FIXTURES, "query_graph")],
         [OTHER_TESTS]: [tests(FIXTURES, "port_behaviour")],
     },
     "symbol cases": { [ENGINE_TESTS]: [tests(PARSER, "symbols")], [COMPILER]: [shared("check:symbol-cases")] },

@@ -64,11 +64,11 @@ node scripts/weekend-checks/weekend.mjs list
 | Files          | Engine tests                        | Other Rust tests                                              | Compiler check               |
 | -------------- | ----------------------------------- | ------------------------------------------------------------- | ---------------------------- |
 | Golden files   | Yes                                 | `source_fixtures`: does each entry point to real source text? | `npm run check:fixtures`     |
-| Port scenarios | `sqlite_ports`: SQLite in memory and on disk, with a reopen check | `port_behaviour`: the test reference store | None |
+| Port scenarios | `sqlite_ports`: SQLite directly; `query_graph`: through QueryGraph, in memory, on disk and with reopened queries | `port_behaviour`: the test reference store | None |
 | Symbol cases   | Yes                                 | None                                                          | `npm run check:symbol-cases` |
 | Parser cases   | Yes                                 | None                                                          | `npm run check:parser-cases` |
 
-- **Engine tests** compare expected results with the engine's behavior. For golden files, they are five Rust test programs: the scanner's `fixtures`, and `symbols`, `fallback`, `semantics` and `graph`. They stop at the first one that fails, and the quickest comes first. For port scenarios, `sqlite_ports` checks the real SQLite adapter.
+- **Engine tests** compare expected results with the engine's behavior. For golden files, they are five Rust test programs: the scanner's `fixtures`, and `symbols`, `fallback`, `semantics` and `graph`. They stop at the first one that fails, and the quickest comes first. For port scenarios, `sqlite_ports` checks the real SQLite adapter first, followed by `query_graph`, which checks the application use case over that adapter. Both are scheduled in the engine check; it stops at its first failure. `port_behaviour` remains in the separate other-Rust-tests check, so an engine failure cannot prevent the reference-store check from being tried.
 - **All checks of a kind always run.** If one of them stopped the others, we would not know whether they compare the value too. For example, `source_fixtures` notices many changes without running the engine. That says nothing about whether the engine's answer is compared.
 - **A survivor is a change that no check noticed.** Some checks don't compare every value. For example, the compiler check doesn't compare a file's `language`. So the report also says which checks noticed the changes.
 
