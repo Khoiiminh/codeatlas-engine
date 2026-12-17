@@ -8,12 +8,18 @@
 pub mod analyze;
 pub mod graph;
 pub mod parse;
+pub mod query;
 pub mod run;
 pub mod scan;
 pub mod semantic;
 pub mod storage;
 
 pub use analyze::{Analysis, AnalyzeError, AnalyzeOptions, AnalyzeRepository};
+pub use codeatlas_graph::query::query as query_graph;
+pub use codeatlas_graph::{
+    DEFAULT_QUERY_DEPTH, DEFAULT_QUERY_LIMIT, GraphQueryError, MAX_QUERY_DEPTH, MAX_QUERY_LIMIT,
+    QueryKind, QuerySelection, QuerySpec, QueryValidationError,
+};
 pub use codeatlas_graph::{
     DropReason, Dropped, Edge, EdgeId, EdgeTarget, ExternalModule, FileNode, Graph, GraphStats,
     Invariant, Node, NodeId, NodeKind, Site, Violation,
@@ -24,6 +30,7 @@ pub use parse::{
     LanguageParser, ParseError, ParseFailure, ParseFailureReason, ParseInput, ParseLimits,
     ParseReport, ParseSources, ReadError, SourceReader,
 };
+pub use query::{QueryGraph, QueryGraphError, QueryGraphRequest, QueryGraphResponse};
 pub use run::{
     CancelFlag, CancellationToken, Cancelled, NeverCancelled, NoProgress, Phase, Progress,
     ProgressReporter, RunContext,

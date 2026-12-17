@@ -639,7 +639,7 @@ test("each kind of file has its checks, and they are the ones that CI runs", () 
     );
     assert.deepEqual(
         READERS["port scenarios"][ENGINE_TESTS].map(({ folder, target }) => `${folder} ${target}`),
-        ["tests/fixtures sqlite_ports"],
+        ["tests/fixtures sqlite_ports", "tests/fixtures query_graph"],
     );
     assert.deepEqual(
         READERS["port scenarios"][OTHER_TESTS].map(({ folder, target }) => `${folder} ${target}`),

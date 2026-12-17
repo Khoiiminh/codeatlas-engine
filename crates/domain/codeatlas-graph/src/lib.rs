@@ -15,7 +15,7 @@
 //! | `check` | The invariants and [`check`] |
 //! | `graph` | [`Graph`] and [`GraphStats`] |
 //!
-//! Bounded traversal (callers, dependencies) comes with LOC-02. Allowed workspace
+//! Bounded traversal and symbol search live in [`query`] (LOC-02). Allowed workspace
 //! dependencies are listed in crates/README.md (ADR-0010).
 
 mod build;
@@ -23,9 +23,14 @@ mod check;
 mod graph;
 mod id;
 mod model;
+pub mod query;
 
 pub use build::{DropReason, Dropped, GraphBuild, GraphBuilder};
 pub use check::{Invariant, Violation, check};
 pub use graph::{Graph, GraphStats};
 pub use id::{EdgeId, NodeId};
 pub use model::{Edge, EdgeTarget, ExternalModule, FileNode, Node, NodeKind, Site};
+pub use query::{
+    DEFAULT_QUERY_DEPTH, DEFAULT_QUERY_LIMIT, GraphQueryError, MAX_QUERY_DEPTH, MAX_QUERY_LIMIT,
+    QueryKind, QuerySelection, QuerySpec, QueryValidationError,
+};
