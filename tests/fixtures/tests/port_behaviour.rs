@@ -287,3 +287,58 @@ fn a_store_that_breaks_immutability_is_caught() {
         "no scenario detects a store that overwrites snapshots"
     );
 }
+
+#[test]
+fn save_and_delete_require_expect_ok_true() {
+    let seeds = load_seeds();
+    for (file, op) in [
+        ("save-and-get-round-trip.json", "save"),
+        ("delete-removes-only-that-snapshot.json", "delete"),
+    ] {
+        let base = read_json(&ports_dir().join("snapshot-store").join(file));
+        assert!(
+            run_scenario(&mut ReferenceStore::default(), &base, &seeds).is_ok(),
+            "{file}: unchanged scenario should pass"
+        );
+        for bad_expect in [json!({ "ok": false }), json!({}), json!({ "ok": "true" })] {
+            let mut mutated = base.clone();
+            mutated["steps"][0]["expect"] = bad_expect.clone();
+            let err = run_scenario(&mut ReferenceStore::default(), &mutated, &seeds)
+                .expect_err(&format!("{file}: {op} must reject expect={bad_expect}"));
+            assert!(
+                err.contains(&format!("step 1 ({op})")),
+                "{file}: unexpected error message: {err}"
+            );
+        }
+    }
+
+    let mut contradictory = read_json(
+        &ports_dir()
+            .join("snapshot-store")
+            .join("save-rejects-duplicate-id.json"),
+    );
+    contradictory["steps"][0]["expect"]["ok"] = json!(true);
+    let err = run_scenario(&mut ReferenceStore::default(), &contradictory, &seeds)
+        .expect_err("save must reject contradictory error+ok expectation");
+    assert!(
+        err.contains("step 1 (save)"),
+        "unexpected error message: {err}"
+    );
+
+    let mut contradictory_delete = read_json(
+        &ports_dir()
+            .join("snapshot-store")
+            .join("delete-removes-only-that-snapshot.json"),
+    );
+    contradictory_delete["steps"][3]["expect"]["ok"] = json!(true);
+    let err = run_scenario(
+        &mut ReferenceStore::default(),
+        &contradictory_delete,
+        &seeds,
+    )
+    .expect_err("delete must reject contradictory error+ok expectation");
+    assert!(
+        err.contains("step 4 (delete)"),
+        "unexpected error message: {err}"
+    );
+}

@@ -750,6 +750,19 @@ test("the limits fit into one hour, and every part is started", () => {
     );
 });
 
+test("weekend-checks-tests is required on both branches in rules.json and runs on every PR", () => {
+    const rules = readJson(ROOT, ".github/critical-review/rules.json");
+    for (const branch of ["development", "main"]) {
+        assert.ok(
+            rules.branchRules?.[branch]?.checks?.includes("weekend-checks-tests"),
+            `rules.json branchRules.${branch}.checks must include weekend-checks-tests`,
+        );
+    }
+    const text = workflow("weekend-checks-tests.yml").join("\n");
+    assert.match(text, /^on:\n  push:\n    branches: \[main, development\]\n  pull_request:\npermissions:/m);
+    assert.ok(!/^ +paths(?:-ignore)?:/m.test(text), "weekend-checks-tests.yml must not filter by paths");
+});
+
 // ---------------------------------------------------------------------------------------------
 // What the end of a program means
 
