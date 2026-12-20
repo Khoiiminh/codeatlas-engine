@@ -337,10 +337,10 @@ pub fn run_scenario(
         match op.as_str() {
             "save" => {
                 let got = port.save(seed(&s(step, "seed")?)?);
-                match (got, expected_error) {
-                    (Ok(()), None) => {}
-                    (Err(e), Some(want)) if e.as_str() == want => {}
-                    (got, _) => return fail(format!("{got:?}")),
+                match (got, expected_error, expect.get("ok")) {
+                    (Ok(()), None, Some(Value::Bool(true))) => {}
+                    (Err(e), Some(want), None) if e.as_str() == want => {}
+                    (got, _, _) => return fail(format!("{got:?}")),
                 }
             }
             "get" => match (port.get(&s(step, "snapshotId")?), expected_error) {
@@ -386,10 +386,14 @@ pub fn run_scenario(
                 (Err(e), Some(want)) if e.as_str() == want => {}
                 (got, _) => return fail(format!("{:?}", got.map(|i| i.snapshot_id))),
             },
-            "delete" => match (port.delete(&s(step, "snapshotId")?), expected_error) {
-                (Ok(()), None) => {}
-                (Err(e), Some(want)) if e.as_str() == want => {}
-                (got, _) => return fail(format!("{got:?}")),
+            "delete" => match (
+                port.delete(&s(step, "snapshotId")?),
+                expected_error,
+                expect.get("ok"),
+            ) {
+                (Ok(()), None, Some(Value::Bool(true))) => {}
+                (Err(e), Some(want), None) if e.as_str() == want => {}
+                (got, _, _) => return fail(format!("{got:?}")),
             },
             "query" => {
                 let query: GraphQuery = serde_json::from_value(step["query"].clone())

@@ -218,7 +218,8 @@
         "portability (windows-latest)",
         "portability (macos-latest)",
         "ci-ok",
-        "critical-review"
+        "critical-review",
+        "weekend-checks-tests"
       ]
     },
     "main": {
@@ -237,7 +238,8 @@
         "portability (macos-latest)",
         "ci-ok",
         "critical-review",
-        "source-branch"
+        "source-branch",
+        "weekend-checks-tests"
       ]
     }
   }
