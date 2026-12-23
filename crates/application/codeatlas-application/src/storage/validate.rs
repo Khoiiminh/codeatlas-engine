@@ -88,6 +88,9 @@ impl Snapshot {
                     Node::external(n.name.clone())
                 }
                 "file" => {
+                    if n.name.is_empty() {
+                        return Err(invalid("empty file name"));
+                    }
                     let loc = n
                         .location
                         .as_ref()

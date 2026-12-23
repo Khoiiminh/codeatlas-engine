@@ -244,6 +244,17 @@ impl<'a> ParseSources<'a> {
         limits: &ParseLimits,
         run: &RunContext<'_>,
     ) -> Result<ParseReport, Cancelled> {
+        self.execute_with_builder(root, inventory, limits, run, thread::Builder::new)
+    }
+
+    fn execute_with_builder(
+        &self,
+        root: &Path,
+        inventory: &Inventory,
+        limits: &ParseLimits,
+        run: &RunContext<'_>,
+        builder: impl Fn() -> thread::Builder,
+    ) -> Result<ParseReport, Cancelled> {
         let files = inventory.files();
         let total = files.len();
         let next = AtomicUsize::new(0);
@@ -277,12 +288,23 @@ impl<'a> ParseSources<'a> {
             work()?
         } else {
             let per_worker: Vec<Result<Vec<(usize, Outcome)>, Cancelled>> = thread::scope(|s| {
-                let handles: Vec<_> = (0..workers).map(|_| s.spawn(work)).collect();
-                handles
-                    .into_iter()
-                    // A panic outside the parser (in the reader) was never caught; keep that.
-                    .map(|h| h.join().unwrap_or_else(|panic| resume_unwind(panic)))
-                    .collect()
+                let mut handles = Vec::new();
+                for _ in 1..workers {
+                    match builder().spawn_scoped(s, work) {
+                        Ok(handle) => handles.push(handle),
+                        Err(_) => break,
+                    }
+                }
+                // Always retain a calling-thread worker, even when the OS cannot
+                // create a single additional thread. The shared queue loses no files.
+                let mut outcomes = vec![work()];
+                outcomes.extend(
+                    handles
+                        .into_iter()
+                        // A panic outside the parser (in the reader) was never caught; keep that.
+                        .map(|h| h.join().unwrap_or_else(|panic| resume_unwind(panic))),
+                );
+                outcomes
             });
             let mut all = Vec::with_capacity(total);
             for outcomes in per_worker {
@@ -448,6 +470,30 @@ mod tests {
 
     fn workers(n: usize) -> NonZeroUsize {
         NonZeroUsize::new(n).unwrap()
+    }
+
+    #[test]
+    fn a1_s06_thread_creation_failure_keeps_all_work_on_caller() {
+        let texts = Texts(BTreeMap::from([("a.ts", Ok("fine")), ("b.ts", Ok("fine"))]));
+        let attempts = AtomicUsize::new(0);
+        let run = RunContext::detached().with_workers(workers(4));
+        let report = ParseSources::new(&texts, &Fake)
+            .execute_with_builder(
+                Path::new("synthetic"),
+                &inventory(&["a.ts", "b.ts"]),
+                &ParseLimits::default(),
+                &run,
+                || {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    // An impossible reservation makes the real OS spawn fail without
+                    // consuming large memory or exhausting the host's thread count.
+                    thread::Builder::new().stack_size(usize::MAX / 2)
+                },
+            )
+            .unwrap();
+        assert!(attempts.load(Ordering::Relaxed) > 0);
+        assert_eq!(report.parsed.len(), 2);
+        assert!(report.failed.is_empty());
     }
 
     /// 60 files of every kind: clean, broken, panicking, timing out, unreadable, missing.

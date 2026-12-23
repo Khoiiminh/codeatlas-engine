@@ -47,7 +47,31 @@ fn resolve(resolver: &TypeScriptResolver) -> Result<SemanticOutput, SemanticErro
     )
 }
 
-const HELLO: &str = "send({ type: \"hello\", protocol: 1 });";
+const HELLO: &str = "send({ type: \"hello\", protocol: 2 });";
+
+#[test]
+fn n03_large_fatal_and_stderr_keep_detail_once_for_many_unreported_files() {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<_> = (0..1000).map(|i| format!("file{i}.ts")).collect();
+    let files = sources(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    for body in [
+        format!("{HELLO} send({{type:'fatal', message:'RAW_PAYLOAD'.repeat(16000)}});"),
+        format!("{HELLO} process.stderr.write('RAW_PAYLOAD'.repeat(16000)); process.exitCode=1;"),
+    ] {
+        let script = fake(&dir, &body);
+        let output = resolver(&node, &script)
+            .resolve(dir.path(), &files, &RunContext::detached())
+            .unwrap();
+        assert_eq!(output.failed.len(), 1000);
+        let detail = output
+            .failure
+            .as_ref()
+            .expect("premature stop remains a run-level failure");
+        assert!(detail.len() <= 1024);
+        assert!(output.failed.iter().all(|file| matches!(&file.reason, SemanticFailureReason::AnalyzerFailed(message) if message.len() <= 192 && !message.contains("RAW_PAYLOAD"))));
+    }
+}
 
 /// A stall timeout for tests. It also covers starting Node, so it must be long enough for a busy
 /// machine: with 0.5 s, this test failed in some parallel runs (ADR-0017).
@@ -210,19 +234,22 @@ fn an_analyzer_that_keeps_reporting_is_never_stalled() {
         &dir,
         &format!(
             "{HELLO}
-             for (let i = 0; i < 14; i++) {{
-                 send({{ type: \"project\", config: null, files: 3 }});
+             for (const {{path}} of request.files) {{
+                 file(path);
                  await new Promise((resolve) => setTimeout(resolve, 400));
              }}
-             for (const path of request.files) file(path);
              send({{ type: \"done\", peakRssBytes: 1 }});"
         ),
     );
     let started = Instant::now();
-    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    let paths: Vec<_> = (0..14).map(|i| format!("file{i}.ts")).collect();
+    let names: Vec<_> = paths.iter().map(String::as_str).collect();
+    let output = impatient(resolver(&node, &script))
+        .resolve(dir.path(), &sources(&names), &RunContext::detached())
+        .unwrap();
     assert!(started.elapsed() > STALL, "{:?}", started.elapsed());
     assert!(output.failed.is_empty(), "{:?}", output.failed);
-    assert_eq!(output.files.len(), 3);
+    assert_eq!(output.files.len(), 14);
 }
 
 #[test]
@@ -254,6 +281,10 @@ fn cancellation_kills_an_analyzer_that_keeps_reporting_within_the_budget() {
 /// appends to a file. It ends by itself after 20 s, so if cancelling does not work, the test
 /// fails instead of waiting for ever.
 fn cancellation_kills(body: &str) {
+    cancellation_kills_reporting(body, &NoProgress);
+}
+
+fn cancellation_kills_reporting(body: &str, progress: &dyn ProgressReporter) {
     let Some(node) = node() else { return };
     let dir = tempfile::tempdir().unwrap();
     let beat = dir.path().join("beat.txt");
@@ -270,7 +301,7 @@ fn cancellation_kills(body: &str) {
     );
     let resolver = resolver(&node, &script);
     let flag = CancelFlag::new();
-    let run = RunContext::new(&flag, &NoProgress);
+    let run = RunContext::new(&flag, progress);
     let (result, latency) = thread::scope(|s| {
         let worker = s.spawn(|| {
             let result = resolver.resolve(Path::new("."), &sources(&["a.ts"]), &run);
@@ -309,7 +340,7 @@ fn progress_counts_each_reported_file_and_extra_output_is_ignored() {
         &format!(
             "(await import(\"node:fs\")).writeFileSync({:?}, JSON.stringify(request));\n\
              console.error(\"some warning for people\");\n\
-             send({{ type: \"hello\", protocol: 1, analyzer: \"9.9.9\", typescript: \"9.9\", extra: true }});\n\
+             send({{ type: \"hello\", protocol: 2, analyzer: \"9.9.9\", typescript: \"9.9\", extra: true }});\n\
              send({{ type: \"project\", config: \"tsconfig.json\", files: 3 }});\n\
              process.stdout.write(\"\\n\");\n\
              file(\"a.ts\"); file(\"b.ts\");\n\
@@ -355,11 +386,135 @@ fn progress_counts_each_reported_file_and_extra_output_is_ignored() {
     // The request names an absolute root, the files and the settings.
     let request: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&request_copy).unwrap()).unwrap();
-    assert_eq!(request["protocol"], 1);
+    assert_eq!(request["protocol"], 2);
     assert_eq!(
         request["files"],
-        serde_json::json!(["a.ts", "b.ts", "c.ts"])
+        serde_json::json!([
+            {"path": "a.ts", "sizeBytes": 0},
+            {"path": "b.ts", "sizeBytes": 0},
+            {"path": "c.ts", "sizeBytes": 0}
+        ])
     );
     assert_eq!(request["stackSizeMb"], 64);
     assert!(Path::new(request["root"].as_str().unwrap()).is_absolute());
+}
+
+#[test]
+fn a1_s02_premature_stop_is_retained_after_all_files_and_with_no_files() {
+    let Some(node) = node() else { return };
+    for empty in [false, true] {
+        for terminal in [
+            "process.exit(0);",
+            "send({type:'fatal',message:'synthetic stop'});",
+            "process.stdout.write('invalid protocol' + String.fromCharCode(10));",
+            "setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 12000);",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("repo");
+            fs::create_dir(&root).unwrap();
+            let body = format!(
+                "{HELLO} {} {terminal}",
+                if empty { "" } else { "file('a.ts');" }
+            );
+            let script = fake(&dir, &body);
+            let files = if empty { vec![] } else { sources(&["a.ts"]) };
+            let output = impatient(resolver(&node, &script))
+                .resolve(&root, &files, &RunContext::detached())
+                .unwrap();
+            assert_eq!(
+                output.files.len(),
+                usize::from(!empty),
+                "retain valid per-file data"
+            );
+            assert!(output.failed.is_empty(), "no reported file becomes missing");
+            assert!(
+                output.failure.is_some(),
+                "run interruption disappeared: empty={empty}, terminal={terminal}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a1_s08_oversized_unterminated_line_is_stopped_by_output_limit() {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake(
+        &dir,
+        &format!(
+            "{HELLO} process.stdout.write('x'.repeat(9 * 1024 * 1024)); setInterval(() => {{}}, 1000); setTimeout(() => process.exit(0), 20000);"
+        ),
+    );
+    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    assert_eq!(
+        failed_with(&output, "protocol output limit"),
+        ["a.ts", "b.ts", "c.ts"]
+    );
+}
+
+#[test]
+fn a1_s08_message_flood_has_a_finite_budget() {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake(
+        &dir,
+        &format!(
+            "{HELLO} for (let i=0; i<50000; i++) file('a.ts'); setInterval(() => {{}}, 1000); setTimeout(() => process.exit(0), 20000);"
+        ),
+    );
+    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    assert_eq!(
+        failed_with(&output, "protocol output limit"),
+        ["b.ts", "c.ts"]
+    );
+}
+
+#[test]
+fn a1_s09_continuous_blanks_do_not_renew_progress() {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake(
+        &dir,
+        &format!(
+            "{HELLO} setInterval(() => process.stdout.write(' ' + String.fromCharCode(10)), 5); setTimeout(() => process.exit(0), 8000);"
+        ),
+    );
+    let started = Instant::now();
+    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    assert_eq!(
+        failed_with(&output, "made no progress"),
+        ["a.ts", "b.ts", "c.ts"]
+    );
+    assert!(started.elapsed() < Duration::from_secs(7));
+}
+
+#[test]
+fn a1_s09_repeated_project_traffic_does_not_renew_progress() {
+    let Some(node) = node() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake(
+        &dir,
+        &format!(
+            "{HELLO} setInterval(() => send({{type:'project'}}), 5); setTimeout(() => process.exit(0), 8000);"
+        ),
+    );
+    let output = resolve(&impatient(resolver(&node, &script))).unwrap();
+    assert_eq!(
+        failed_with(&output, "made no progress"),
+        ["a.ts", "b.ts", "c.ts"]
+    );
+}
+
+#[test]
+fn a1_s08_cancellation_closes_the_full_output_queue() {
+    struct SlowProgress;
+    impl ProgressReporter for SlowProgress {
+        fn report(&self, _: Progress) {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    cancellation_kills_reporting(
+        "setInterval(() => { beat(); for (let i=0; i<128; i++) file('a.ts'); }, 20);",
+        &SlowProgress,
+    );
 }

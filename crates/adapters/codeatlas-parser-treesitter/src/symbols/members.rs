@@ -17,9 +17,18 @@ impl<'t> Extractor<'_, 't> {
         let Some(body) = body else { return };
         let in_class = body.kind() == "class_body";
         let mut cursor = body.walk();
-        let children: Vec<Node<'t>> = body.children(&mut cursor).collect();
+        let mut children = Vec::new();
+        for child in body.children(&mut cursor) {
+            if self.stopped() {
+                return;
+            }
+            children.push(child);
+        }
         let mut decorators_start: Option<usize> = None;
         for (i, &member) in children.iter().enumerate() {
+            if self.stopped() {
+                return;
+            }
             if !member.is_named() || member.kind() == "comment" {
                 continue;
             }
@@ -71,6 +80,9 @@ impl<'t> Extractor<'_, 't> {
         };
         let mut cursor = parameters.walk();
         for parameter in parameters.named_children(&mut cursor) {
+            if self.stopped() {
+                return;
+            }
             if !matches!(
                 parameter.kind(),
                 "required_parameter" | "optional_parameter"

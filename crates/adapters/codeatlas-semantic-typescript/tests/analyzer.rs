@@ -24,8 +24,11 @@ fn compiler_host_limits_jsdoc_parsing_to_type_errors() {
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { createAnalysisHost } from './src/analysis/host.ts';
-import { Inventory } from './src/analysis/inventory.ts';
+import { Inventory, toSlashes } from './src/analysis/inventory.ts';
 
+const literal = String.raw`/tmp/one\two`;
+assert.equal(toSlashes(literal, 'linux'), literal);
+assert.equal(toSlashes(literal, 'win32'), '/tmp/one/two');
 const { host } = createAnalysisHost({}, new Inventory(process.cwd(), []), new Map());
 assert.equal(
     host.jsDocParsingMode,
@@ -33,32 +36,99 @@ assert.equal(
     'J5: the compiler host must explicitly use ParseForTypeErrors for JSDoc parsing',
 );
 "#;
+    run_host_check(script);
+}
+
+#[test]
+fn scanned_ceiling_bounds_reads_and_allocations_in_both_host_methods() {
+    let Some(_) = analyzer() else { return };
+    run_host_check(
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import ts from 'typescript';
+import { createAnalysisHost } from './src/analysis/host.ts';
+import { Inventory } from './src/analysis/inventory.ts';
+
+// Use a real, longer file. For growth, return the old metadata while
+// leaving the actual bytes readable through the same descriptor.
+const limit = 8;
+assert.ok(fs.statSync('package.json').size > limit + 1);
+const inventory = new Inventory(process.cwd(), [{path:'package.json', sizeBytes:limit}]);
+const name = inventory.files[0].fileName;
+const { openSync, fstatSync, readSync, closeSync, readFileSync } = fs;
+let fd, grew, consumed, closes, allocations, fullReads;
+fs.openSync = (...args) => (fd = openSync(...args));
+fs.fstatSync = n => {
+    const stat = fstatSync(n);
+    if (grew && n === fd) stat.size = limit;
+    return stat;
+};
+fs.readSync = (n,...args) => {
+    const count = readSync(n,...args);
+    if (n === fd) consumed += count;
+    return count;
+};
+fs.readFileSync = (...args) => { fullReads++; return readFileSync(...args); };
+fs.closeSync = n => { if (n === fd) closes++; closeSync(n); };
+syncBuiltinESMExports();
+for (const key of ['alloc', 'allocUnsafe', 'allocUnsafeSlow']) {
+    const allocate = Buffer[key];
+    Buffer[key] = (size,...args) => { allocations.push(size); return allocate(size,...args); };
+}
+for (grew of [false,true]) {
+    for (const method of ['readFile','getSourceFile']) {
+        allocations = [];
+        consumed = closes = fullReads = 0;
+        const {host, reads} = createAnalysisHost({}, inventory, new Map());
+        const result = host[method](name, ts.ScriptTarget.Latest);
+        const observed = {consumed, closes, fullReads, allocations: [...allocations]};
+        assert.equal(result, undefined);
+        if (method === 'getSourceFile') assert.match(reads.get('package.json').error, /scanned size/);
+        assert.deepEqual(observed, {
+            consumed: grew ? limit + 1 : 0, closes: 1, fullReads: 0,
+            allocations: grew ? [limit, 1] : [],
+        }, method);
+    }
+}
+"#,
+    );
+}
+
+fn run_host_check(script: &str) {
     let mut child = std::process::Command::new(support::node_program())
         .current_dir(support::engine_root().join("packages/typescript-analyzer"))
         .args(["--input-type=module", "--eval", script])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("start Node for the J5 compiler-host policy test");
+        .expect("start Node for the compiler host check");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
-        if child.try_wait().expect("poll J5 policy test").is_some() {
+        if child
+            .try_wait()
+            .expect("poll compiler host check")
+            .is_some()
+        {
             break;
         }
         if std::time::Instant::now() >= deadline {
-            child.kill().expect("stop timed-out J5 policy test");
-            let output = child.wait_with_output().expect("reap J5 policy test");
+            child.kill().expect("stop timed-out compiler host check");
+            let output = child.wait_with_output().expect("reap compiler host check");
             panic!(
-                "J5 compiler-host policy test timed out after 15 seconds: {}",
+                "compiler host check timed out after 15 seconds: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let output = child.wait_with_output().expect("collect J5 policy test");
+    let output = child
+        .wait_with_output()
+        .expect("collect compiler host check");
     assert!(
         output.status.success(),
-        "J5 compiler-host policy test failed ({}):\n{}\n{}",
+        "compiler host check failed ({}):\n{}\n{}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -66,8 +136,15 @@ assert.equal(
 }
 
 fn run(resolver: &TypeScriptResolver, root: &Path, files: &[&str]) -> SemanticOutput {
+    let mut scanned = sources(files);
+    for file in &mut scanned {
+        file.size_bytes = root
+            .join(file.path.as_str())
+            .metadata()
+            .map_or(0, |m| m.len());
+    }
     resolver
-        .resolve(root, &sources(files), &RunContext::detached())
+        .resolve(root, &scanned, &RunContext::detached())
         .unwrap()
 }
 
@@ -317,4 +394,64 @@ fn a_file_that_cannot_be_read_fails_alone() {
         output.failed[0]
     );
     assert!(output.peak_memory_bytes.is_some_and(|b| b > 1_000_000));
+}
+
+#[test]
+fn growth_past_the_scanned_size_is_reported_before_analysis() {
+    let Some(resolver) = analyzer() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.ts", "export const value = 1;");
+    let mut scanned = sources(&["a.ts"]);
+    scanned[0].size_bytes = 4;
+    let result = resolver
+        .resolve(dir.path(), &scanned, &RunContext::detached())
+        .unwrap();
+    assert!(result.files.is_empty());
+    assert_eq!(result.failed.len(), 1);
+    assert_eq!(result.failed[0].path.as_str(), "a.ts");
+    assert!(
+        matches!(&result.failed[0].reason, SemanticFailureReason::Unreadable(message) if message.contains("scanned size"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_literal_backslash_in_a_native_root_is_not_a_directory_separator() {
+    let Some(resolver) = analyzer() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(r"one\two");
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"paths":{"@local":["./real.ts"]}},"include":["*.ts"]}"#,
+    );
+    write(
+        &root,
+        "a.ts",
+        "import { f } from '@local'; import './real'; f();",
+    );
+    write(&root, "real.ts", "export function f() {}");
+    write(dir.path(), "one/two/a.ts", "import './wrong';");
+    write(dir.path(), "one/two/real.ts", "export const wrong = 2;");
+    write(dir.path(), "one/two/tsconfig.json", r#"{"files":["a.ts"]}"#);
+    let output = run(&resolver, &root, &["a.ts", "real.ts"]);
+    assert_eq!(output.files.len(), 2, "{:?}", output.failed);
+    assert!(output.failed.is_empty());
+    let facts = &file(&output, "a.ts").facts;
+    assert_eq!(facts.modules.len(), 2);
+    for (site, specifier) in facts.modules.iter().zip(["@local", "./real"]) {
+        assert_eq!(site.specifier, specifier);
+        assert_eq!(
+            site.target,
+            ModuleTarget::File(RepoPath::new("real.ts").unwrap())
+        );
+    }
+    assert_eq!(facts.references.len(), 1);
+    assert_eq!(
+        facts.references[0].target,
+        ReferenceTarget::Declarations(vec![DeclarationSite {
+            path: RepoPath::new("real.ts").unwrap(),
+            name_start: Position::new(0, 16)
+        },])
+    );
 }

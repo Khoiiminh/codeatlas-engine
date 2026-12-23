@@ -1,5 +1,6 @@
 //! SQLite SnapshotStore and GraphReader (LOC-01). See docs/architecture/sqlite-storage.md.
 mod codec;
+mod encode;
 mod query;
 mod schema;
 #[cfg(test)]
@@ -7,7 +8,7 @@ mod tests;
 
 use codeatlas_application::RunContext;
 use codeatlas_application::storage::*;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, TryLockError};
@@ -51,15 +52,33 @@ impl SqliteStore {
         run: &RunContext<'_>,
     ) -> Result<Self, StorageError> {
         check_cancel(run)?;
-        Self::initialize(Connection::open(path).map_err(sql_error)?, run)
+        if path.as_ref().as_os_str().is_empty() {
+            return Err(StorageError::Invalid(
+                "file-backed database path is empty".into(),
+            ));
+        }
+        // Deliberately omit SQLITE_OPEN_URI. Operator paths are literal file paths.
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        Self::initialize(
+            Connection::open_with_flags(path, flags).map_err(sql_error)?,
+            run,
+            false,
+        )
     }
     pub fn in_memory() -> Result<Self, StorageError> {
         Self::initialize(
             Connection::open_in_memory().map_err(sql_error)?,
             &RunContext::detached(),
+            true,
         )
     }
-    fn initialize(mut conn: Connection, run: &RunContext<'_>) -> Result<Self, StorageError> {
+    fn initialize(
+        mut conn: Connection,
+        run: &RunContext<'_>,
+        allow_memory: bool,
+    ) -> Result<Self, StorageError> {
         check_cancel(run)?;
         conn.busy_timeout(Duration::from_millis(200))
             .map_err(sql_error)?;
@@ -72,7 +91,7 @@ impl SqliteStore {
         let journal: String = conn
             .pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get(0))
             .map_err(sql_error)?;
-        if !matches!(journal.as_str(), "delete" | "memory") {
+        if journal != "delete" && !(allow_memory && journal == "memory") {
             return Err(StorageError::Unavailable(
                 "durable rollback journal unavailable".into(),
             ));
@@ -90,18 +109,29 @@ impl SqliteStore {
         conn: &mut Connection,
         run: &RunContext<'_>,
     ) -> Result<String, StorageError> {
+        Self::integrity_check_with_builder(conn, run, std::thread::Builder::new())
+    }
+    fn integrity_check_with_builder(
+        conn: &mut Connection,
+        run: &RunContext<'_>,
+        builder: std::thread::Builder,
+    ) -> Result<String, StorageError> {
         // rusqlite owns a 'static callback. A scoped responder lets it consult the borrowed
         // token without unsafe lifetime extension, busy polling or a detached worker.
         std::thread::scope(|scope| {
             let (request, requests) = std::sync::mpsc::channel();
             let (answer, answers) = std::sync::mpsc::channel();
-            scope.spawn(move || {
-                while requests.recv().is_ok() {
-                    if answer.send(run.is_cancelled()).is_err() {
-                        break;
+            builder
+                .spawn_scoped(scope, move || {
+                    while requests.recv().is_ok() {
+                        if answer.send(run.is_cancelled()).is_err() {
+                            break;
+                        }
                     }
-                }
-            });
+                })
+                .map_err(|_| {
+                    StorageError::Unavailable("could not start integrity responder".into())
+                })?;
             conn.progress_handler(
                 1000,
                 Some(move || request.send(()).is_err() || answers.recv().unwrap_or(true)),
@@ -189,10 +219,8 @@ impl SqliteStore {
 impl SnapshotStore for SqliteStore {
     fn save(&self, snapshot: &Snapshot, run: &RunContext<'_>) -> Result<(), StorageError> {
         snapshot.validate(run)?;
-        let payload = serde_json::to_string(&codec::Snapshot::from(snapshot.clone()))
-            .map_err(|e| StorageError::Invalid(e.to_string()))?;
+        let (payload, checksum) = encode::encode(snapshot, run)?;
         check_cancel(run)?;
-        let checksum = digest(&payload);
         let mut connection = self.lock(run)?;
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)

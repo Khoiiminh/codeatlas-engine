@@ -29,6 +29,7 @@ export const tests = (folder, target) => ({
 const FIXTURES = "tests/fixtures";
 const SCANNER = "crates/adapters/codeatlas-scanner-fs";
 const PARSER = "crates/adapters/codeatlas-parser-treesitter";
+const CLI = "crates/entrypoints/codeatlas-cli";
 
 /** The names of the checks. A change can be noticed by any of them, and each has its own result. */
 export const ENGINE_TESTS = "engine tests";
@@ -54,6 +55,7 @@ export const READERS = {
             tests(FIXTURES, "fallback"),
             tests(FIXTURES, "semantics"),
             tests(FIXTURES, "graph"),
+            tests(CLI, "analyze"),
         ],
         [OTHER_TESTS]: [tests(FIXTURES, "source_fixtures")],
         [COMPILER]: [shared("check:fixtures")],

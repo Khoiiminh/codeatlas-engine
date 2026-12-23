@@ -117,13 +117,23 @@ pub struct LineIndex<'a> {
 
 impl<'a> LineIndex<'a> {
     pub fn new(text: &'a str) -> Self {
+        Self::try_new(text, || Ok::<_, std::convert::Infallible>(())).unwrap()
+    }
+
+    /// Let a caller stop indexing long inputs without exposing a partial index.
+    pub fn try_new<E>(text: &'a str, mut check: impl FnMut() -> Result<(), E>) -> Result<Self, E> {
         let bytes = text.as_bytes();
         let mut line_starts = vec![0];
         let mut checkpoints = Vec::new();
         let mut next_checkpoint = CHECKPOINT_BYTES;
         let mut units = 0;
         let mut i = 0;
+        let mut poll_at = 0;
         while i < bytes.len() {
+            if i >= poll_at {
+                check()?;
+                poll_at = i + 16 * 1024;
+            }
             let byte = bytes[i];
             if i >= next_checkpoint && !is_continuation(byte) {
                 checkpoints.push((i, units));
@@ -147,11 +157,11 @@ impl<'a> LineIndex<'a> {
             }
             i += 1;
         }
-        LineIndex {
+        Ok(LineIndex {
             text,
             line_starts,
             checkpoints,
-        }
+        })
     }
 
     /// Number of lines. An empty text, and a text ending in a line break, end with an empty line.

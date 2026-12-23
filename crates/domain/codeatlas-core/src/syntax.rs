@@ -20,6 +20,9 @@ use crate::source::{Language, RepoPath};
 use crate::symbol::{Symbol, SymbolLimit, SymbolsTruncated};
 use crate::text::{Position, Range, SourceLocation};
 
+/// Safe, fixed wording for the file-level recovery limit. No source text is included.
+pub const OMITTED_SYNTAX: &str = "Additional syntax problems were omitted at the per-file limit.";
+
 /// A module the file names, as the syntax shows it: the specifier and where it is, not where
 /// it leads. The sites are the ones the TypeScript analyzer reports (ADR-0015): `import` and
 /// `export … from` statements, `import x = require(…)`, `require(…)` with one argument,
@@ -76,12 +79,28 @@ impl ParsedSource {
     pub fn new(
         path: RepoPath,
         language: Language,
-        mut problems: Vec<SyntaxProblem>,
+        problems: Vec<SyntaxProblem>,
         problems_truncated: bool,
     ) -> Self {
+        Self::try_new(path, language, problems, problems_truncated, || {
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap()
+    }
+
+    /// Stop between normalization steps without publishing a partial result.
+    pub fn try_new<E>(
+        path: RepoPath,
+        language: Language,
+        mut problems: Vec<SyntaxProblem>,
+        problems_truncated: bool,
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
         problems.sort();
+        check()?;
         problems.dedup();
-        ParsedSource {
+        check()?;
+        Ok(ParsedSource {
             path,
             language,
             problems,
@@ -90,7 +109,7 @@ impl ParsedSource {
             symbols_truncated: None,
             modules: Vec::new(),
             end: None,
-        }
+        })
     }
 
     /// Records where the text ends (after its last character), so the file's node can be
@@ -105,11 +124,23 @@ impl ParsedSource {
     }
 
     /// Adds the modules the file names, in any order; they are kept sorted by position.
-    pub fn with_modules(mut self, mut modules: Vec<ModuleSite>) -> Self {
+    pub fn with_modules(self, modules: Vec<ModuleSite>) -> Self {
+        self.try_with_modules(modules, || Ok::<_, std::convert::Infallible>(()))
+            .unwrap()
+    }
+
+    /// Check the caller's budget after sorting and deduplicating module sites.
+    pub fn try_with_modules<E>(
+        mut self,
+        mut modules: Vec<ModuleSite>,
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
         modules.sort();
+        check()?;
         modules.dedup();
+        check()?;
         self.modules = modules;
-        self
+        Ok(self)
     }
 
     pub fn modules(&self) -> &[ModuleSite] {
@@ -162,7 +193,7 @@ impl ParsedSource {
         self.problems.is_empty() && !self.problems_truncated
     }
 
-    /// One `CA1001` warning per recorded problem, plus one without a location when the list
+    /// One `CA1001` warning per recorded problem, plus one at the file start when the list
     /// was truncated, then a `CA1003` warning when symbol extraction stopped at a limit.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out: Vec<Diagnostic> = self
@@ -188,11 +219,11 @@ impl ParsedSource {
             out.push(Diagnostic {
                 severity: Severity::Warning,
                 code: DiagnosticCode::PARSE_INCOMPLETE,
-                message: format!(
-                    "File could not be parsed completely: more syntax problems in {} than are listed.",
-                    self.path
-                ),
-                location: None,
+                message: OMITTED_SYNTAX.into(),
+                location: Some(SourceLocation {
+                    path: self.path.clone(),
+                    range: Range::empty(Position::new(0, 0)),
+                }),
             });
         }
         if let Some(truncated) = &self.symbols_truncated {
@@ -247,6 +278,48 @@ mod tests {
     }
 
     #[test]
+    fn normalization_can_stop_after_sort_or_dedup() {
+        fn expire_at(stop: usize) -> impl FnMut() -> Result<(), &'static str> {
+            let mut count = 0;
+            move || {
+                count += 1;
+                if count == stop {
+                    Err("expired")
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        let path = RepoPath::new("a.ts").unwrap();
+        let problem = SyntaxProblem {
+            range: at(0, 0),
+            kind: SyntaxProblemKind::Unexpected,
+        };
+        let site = ModuleSite {
+            range: at(1, 0),
+            kind: ModuleReferenceKind::Import,
+            specifier: "x".into(),
+            computed: false,
+            type_only: false,
+        };
+        for stop in [1, 2] {
+            let result = ParsedSource::try_new(
+                path.clone(),
+                Language::TypeScript,
+                vec![problem.clone(); 2],
+                false,
+                expire_at(stop),
+            );
+            assert_eq!(result, Err("expired"));
+            let parsed = ParsedSource::new(path.clone(), Language::TypeScript, vec![], false);
+            assert_eq!(
+                parsed.try_with_modules(vec![site.clone(); 2], expire_at(stop)),
+                Err("expired")
+            );
+        }
+    }
+
+    #[test]
     fn problems_become_ca1001_warnings() {
         let parsed = ParsedSource::new(
             RepoPath::new("src/a.ts").unwrap(),
@@ -268,7 +341,11 @@ mod tests {
             "File could not be parsed completely: expected `;`."
         );
         assert_eq!(diagnostics[0].location.as_ref().unwrap().range, at(2, 7));
-        assert!(diagnostics[1].location.is_none());
+        assert_eq!(diagnostics[1].message, OMITTED_SYNTAX);
+        assert_eq!(
+            diagnostics[1].location.as_ref().unwrap().path.as_str(),
+            "src/a.ts"
+        );
     }
 
     #[test]

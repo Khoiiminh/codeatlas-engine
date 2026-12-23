@@ -68,13 +68,14 @@ pub(crate) fn extract(
     text: &str,
     language: Language,
     index: &LineIndex<'_>,
-    max_symbols: usize,
-) -> Extracted {
+    budget: &super::Budget<'_>,
+) -> Result<Extracted, super::ParseError> {
     let mut x = Extractor {
+        budget,
         text,
         index,
         commonjs: matches!(language, Language::JavaScript | Language::Jsx),
-        max_symbols,
+        max_symbols: budget.limits.max_symbols,
         out: Extracted {
             declared: Vec::new(),
             exported_names: BTreeSet::new(),
@@ -88,6 +89,7 @@ pub(crate) fn extract(
         prefix: Vec::new(),
     }];
     while let Some(scope) = scopes.last_mut() {
+        budget.check()?;
         let moved = if scope.entered {
             scope.cursor.goto_next_sibling()
         } else {
@@ -115,10 +117,12 @@ pub(crate) fn extract(
             });
         }
     }
-    x.out
+    budget.check()?;
+    Ok(x.out)
 }
 
 struct Extractor<'a, 't> {
+    budget: &'a super::Budget<'a>,
     text: &'a str,
     index: &'a LineIndex<'a>,
     /// CommonJS exports count (JavaScript and JSX files).
@@ -271,10 +275,12 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    /// The symbol limit was reached: nothing more is recorded.
+    /// Stop nested declaration walks too. The outer walk propagates the error.
     fn stopped(&self) -> bool {
-        self.out
-            .truncated
-            .is_some_and(|t| matches!(t.limit, SymbolLimit::Count { .. }))
+        self.budget.check().is_err()
+            || self
+                .out
+                .truncated
+                .is_some_and(|t| matches!(t.limit, SymbolLimit::Count { .. }))
     }
 }

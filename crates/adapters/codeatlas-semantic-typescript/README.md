@@ -11,7 +11,7 @@ Implements `SemanticResolver` (analyser name `typescript`) by running the Node p
 **Contains:**
 - `TypeScriptResolver`, configured with an `AnalyzerCommand` (for example `node <engine>/packages/typescript-analyzer/src/main.ts`) and `AnalyzerSettings` (stall timeout, the analysis thread's stack and heap)
 - The analyzer process lifecycle: the request on stdin, one JSON message per line on stdout, stderr kept for error messages
-- Mapping messages to domain `SemanticFacts` (`src/wire.rs`, protocol version 1)
+- Mapping messages to domain `SemanticFacts` (`src/wire.rs`, protocol version 2)
 - Failures:
   - an analyzer that cannot start, or speaks another protocol, is `SemanticError::Unavailable`;
   - one that crashes, stops, sends an invalid message or stalls is killed, and the files it did not report fail with the reason;

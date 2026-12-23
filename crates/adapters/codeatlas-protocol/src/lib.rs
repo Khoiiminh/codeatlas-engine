@@ -18,6 +18,7 @@
 pub mod analysis;
 pub mod jsonrpc;
 pub mod mapping;
+pub mod publication;
 pub mod version;
 
 pub use version::{CONTRACT_VERSION, PROTOCOL_VERSION};

@@ -60,7 +60,7 @@ main.rs                                                   @Khoiiminh
 /crates/domain/codeatlas-graph/src/                       @Khoiiminh
 /crates/domain/codeatlas-impact/src/                      @Khoiiminh
 /crates/application/codeatlas-application/src/            @Khoiiminh
-/crates/adapters/codeatlas-protocol/src/mapping.rs        @Khoiiminh
+/crates/adapters/codeatlas-protocol/src/                  @Khoiiminh
 /packages/typescript-analyzer/src/analysis/analyze.ts     @Khoiiminh
 /packages/typescript-analyzer/src/analysis/positions.ts   @Khoiiminh
 /packages/typescript-analyzer/src/analysis/references.ts  @Khoiiminh

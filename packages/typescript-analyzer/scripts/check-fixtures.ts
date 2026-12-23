@@ -90,6 +90,7 @@ const DECLARATION = /\.d\.(m|c)?ts$/;
 const NOT_FIXTURES = new Set(["src", "tests", "target"]);
 
 interface Owner {
+    diagnostics: FixtureDiagnostics;
     sf: ts.SourceFile;
     checker: ts.TypeChecker;
     options: ts.CompilerOptions;
@@ -121,7 +122,79 @@ function sameList(label: string, actual: string[], expected: string[]): void {
     sameSet(label, numbered(actual), numbered(expected));
 }
 
-function checkFixture(name: string): void {
+// A file may appear in several programs. Collapse only the same diagnostic
+// site, then compare the resulting list with the line-based golden entries.
+class FixtureDiagnostics {
+    readonly sites = new Map<string, string>();
+    private readonly ambiguous = new Map<string, Set<string>>();
+
+    record(path: string, line: number, start: number, code: number, message: string): void {
+        const key = `${path}:${line} TS${code}`;
+        this.sites.set(`${key}@${start}`, key);
+        const name = code === 2308 ? /named '([^']+)'/.exec(message)?.[1] : undefined;
+        if (name) {
+            const names = this.ambiguous.get(path) ?? new Set<string>();
+            names.add(name);
+            this.ambiguous.set(path, names);
+        }
+    }
+
+    isAmbiguous(path: string, name: string): boolean {
+        return this.ambiguous.get(path)?.has(name) ?? false;
+    }
+}
+
+function registerProgram(program: ts.Program, owners: Map<string, Owner>, rel: (file: string) => string) {
+    const checker = program.getTypeChecker();
+    // Only diagnostic sites are shared across projects. Ambiguity follows the owning program.
+    const diagnostics = new FixtureDiagnostics();
+    const own = program
+        .getSourceFiles()
+        .filter((f) => !program.isSourceFileDefaultLibrary(f) && !f.fileName.includes("/node_modules/"))
+        .filter((f) => SOURCE.test(f.fileName) && !DECLARATION.test(f.fileName))
+        .filter((f) => !rel(f.fileName).startsWith(".."));
+    for (const sf of own) {
+        if (!owners.has(rel(sf.fileName)))
+            owners.set(rel(sf.fileName), { sf, checker, diagnostics, options: program.getCompilerOptions() });
+    }
+    for (const d of ts.getPreEmitDiagnostics(program)) {
+        if (d.file && own.includes(d.file)) {
+            const start = d.start ?? 0;
+            diagnostics.record(
+                rel(d.file.fileName),
+                d.file.getLineAndCharacterOfPosition(start).line + 1,
+                start,
+                d.code,
+                ts.flattenDiagnosticMessageText(d.messageText, " "),
+            );
+        }
+    }
+    return diagnostics;
+}
+
+function checkFixture(name: string) {
+    // Independently derive the CLI reopen oracle from compiler nodes. Both endpoints
+    // are zero-based UTF-16 positions and the end is exclusive.
+    const locations: (string | number | boolean)[][] = [];
+    function record(node: ts.Node, kind: string, from: string, to: string, typeOnly = false): void {
+        const sf = node.getSourceFile();
+        const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        const end = sf.getLineAndCharacterOfPosition(node.getEnd());
+        const fields = [
+            kind,
+            from,
+            to,
+            typeOnly,
+            rel(sf.fileName),
+            start.line,
+            start.character,
+            end.line,
+            end.character,
+        ];
+        if (kind !== "contains") locations.push(["semantic", ...fields]);
+        if (kind === "contains" || kind === "imports" || kind === "exports") locations.push(["syntactic", ...fields]);
+    }
+
     const fixtureDir = join(fixturesDir, name);
     const expected = JSON.parse(readFileSync(join(fixtureDir, "expected.json"), "utf8")) as Expected;
     const root = join(fixtureDir, expected.root);
@@ -129,9 +202,7 @@ function checkFixture(name: string): void {
 
     // One program per TypeScript project; each file is owned by the first project that has it.
     const owners = new Map<string, Owner>();
-    const diagnosticKeys: string[] = [];
-    // Names that TypeScript says two `export *` sources export (TS2308).
-    const ambiguous = new Set<string>();
+    const sites = new Map<string, string>();
     const lineOf = (sf: ts.SourceFile, pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
     for (const project of expected.typescriptProjects ?? [join(expected.root, "tsconfig.json")]) {
         const configPath = join(fixtureDir, project);
@@ -146,23 +217,8 @@ function checkFixture(name: string): void {
             fail(`${project}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
         }
         const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
-        const checker = program.getTypeChecker();
-        const own = program
-            .getSourceFiles()
-            .filter((f) => !program.isSourceFileDefaultLibrary(f) && !f.fileName.includes("/node_modules/"))
-            .filter((f) => SOURCE.test(f.fileName) && !DECLARATION.test(f.fileName))
-            .filter((f) => !rel(f.fileName).startsWith(".."));
-        for (const sf of own) {
-            if (!owners.has(rel(sf.fileName))) owners.set(rel(sf.fileName), { sf, checker, options: parsed.options });
-        }
-        for (const d of ts.getPreEmitDiagnostics(program)) {
-            if (d.file && own.includes(d.file)) {
-                diagnosticKeys.push(`${rel(d.file.fileName)}:${lineOf(d.file, d.start ?? 0)} TS${d.code}`);
-                const message = ts.flattenDiagnosticMessageText(d.messageText, " ");
-                const name = d.code === 2308 ? /named '([^']+)'/.exec(message)?.[1] : undefined;
-                if (name) ambiguous.add(name);
-            }
-        }
+        const diagnostics = registerProgram(program, owners, rel);
+        for (const [key, value] of diagnostics.sites) sites.set(key, value);
     }
     const byPath = new Map([...owners].map(([path, o]) => [path, o.sf]));
     const owner = (path: string): Owner => owners.get(path)!;
@@ -175,9 +231,9 @@ function checkFixture(name: string): void {
     );
 
     // 2. Diagnostics: exactly the listed ones.
-    sameSet(
+    sameList(
         "diagnostics",
-        [...new Set(diagnosticKeys)],
+        [...sites.values()],
         expected.typescriptDiagnostics.map((d) => `${d.path}:${d.line} TS${d.code}`),
     );
 
@@ -188,6 +244,7 @@ function checkFixture(name: string): void {
     for (const [path, sf] of byPath) {
         for (const s of symbolsOf(path, sf, owner(path).checker)) {
             for (const d of s.declarations) {
+                record(d.node, "contains", s.parent ?? "file:" + path, s.id);
                 decls.push({ id: s.id, kind: s.kind, node: d.node, path, nameStart: d.nameNode.getStart(sf) });
             }
             const line = lineOf(sf, primary(s).nameNode.getStart(sf));
@@ -321,19 +378,27 @@ function checkFixture(name: string): void {
     const resolvedUses: string[] = [];
     const unresolvedUses: string[] = [];
     for (const [path, sf] of byPath) {
-        const { checker, options } = owner(path);
+        const { checker, diagnostics, options } = owner(path);
         const at = (node: ts.Node) => `${path}:${lineOf(sf, node.getStart(sf))}`;
         for (const site of moduleSitesOf(sf, checker)) {
             modules.push(moduleKey({ ...site, at: at(site.node) }));
+            const edge = [...expected.edges, ...expected.unresolved].find(
+                (e) => e.kind === site.kind && e.specifier === site.specifier && placeOf(e) === at(site.node),
+            );
+            if (edge) record(site.node, site.kind, edge.from, "to" in edge ? edge.to : edge.specifier, site.typeOnly);
         }
         for (const use of usesOf(sf, checker)) {
             const from = enclosing(path, use.node.getStart(sf));
             const name = use.node.kind === ts.SyntaxKind.SuperKeyword ? baseClass(use.node) : use.node;
             const imported = importOf(use.node, checker);
             const to = name && target(name, path);
-            if (imported && ambiguous.has(imported.name)) {
-                unresolvedUses.push(`${use.kind} ${from} -> ? ${use.node.getText(sf)} (ambiguous) at ${at(use.node)}`);
+            if (imported?.moduleFile && diagnostics.isAmbiguous(rel(imported.moduleFile), imported.name)) {
+                record(use.node, use.kind, from, nameWithObjects(use.node).getText(sf));
+                unresolvedUses.push(
+                    `${use.kind} ${from} -> ? ${nameWithObjects(use.node).getText(sf)} (ambiguous) at ${at(use.node)}`,
+                );
             } else if (to) {
+                record(use.node, use.kind, from, to);
                 resolvedUses.push(`${use.kind} ${from} -> ${to} at ${at(use.node)}`);
             } else if (use.kind === "calls" || use.kind === "references") {
                 // Not declared anywhere, or used through an import of a module that does not exist.
@@ -347,6 +412,7 @@ function checkFixture(name: string): void {
                           ts.resolveModuleName(missing, sf.fileName, options, ts.sys).resolvedModule !== undefined;
                 if (!found && (use.kind === "calls" || missing === undefined)) {
                     const text = nameWithObjects(use.node).getText(sf);
+                    record(use.node, use.kind, from, text);
                     unresolvedUses.push(`${use.kind} ${from} -> ? ${text} (not_found) at ${at(use.node)}`);
                 }
             }
@@ -380,6 +446,7 @@ function checkFixture(name: string): void {
     for (const e of [...expected.edges, ...expected.unresolved].filter(isModule)) {
         if (e.from !== `file:${e.path}`) fail(`${e.kind} at ${placeOf(e)}: it comes from ${e.from}, not its file`);
     }
+    return locations;
 }
 
 /** An anonymous default export is named by its `default` keyword. */
@@ -427,14 +494,71 @@ function leftmost(node: ts.Node): ts.Node {
 }
 
 /** The module and the exported name that an imported name stands for. */
-function importOf(node: ts.Node, checker: ts.TypeChecker): { specifier: string; name: string } | undefined {
-    const declared = checker.getSymbolAtLocation(node)?.declarations?.[0];
+function importOf(node: ts.Node, checker: ts.TypeChecker) {
+    const access = nameWithObjects(node);
+    const member = ts.isPropertyAccessExpression(access) && access.name === node ? access : undefined;
+    const declared = checker.getSymbolAtLocation(member?.expression ?? node)?.declarations?.[0];
+    if (member && (!declared || !ts.isNamespaceImport(declared))) return undefined;
     const declaration = declared && ts.findAncestor(declared, ts.isImportDeclaration);
     if (!declared || !declaration || !ts.isStringLiteral(declaration.moduleSpecifier)) return undefined;
-    const name = ts.isImportSpecifier(declared) ? (declared.propertyName ?? declared.name).text : "";
-    return { specifier: declaration.moduleSpecifier.text, name };
+    const name =
+        member?.name.text ?? (ts.isImportSpecifier(declared) ? (declared.propertyName ?? declared.name).text : "");
+    const target = checker.getSymbolAtLocation(declaration.moduleSpecifier);
+    const moduleFile = target?.declarations?.find(ts.isSourceFile)?.fileName;
+    return { specifier: declaration.moduleSpecifier.text, name, moduleFile };
 }
 
+// Guard the checker itself against two otherwise silent comparison errors.
+function checkDiagnosticIdentity(): void {
+    const sample = new FixtureDiagnostics();
+    sample.record("a.ts", 1, 2, 2304, "");
+    sample.record("a.ts", 1, 2, 2304, ""); // same site from a second project
+    sample.record("a.ts", 1, 9, 2304, "");
+    sameList("diagnostic identity", [...sample.sites.values()], ["a.ts:1 TS2304", "a.ts:1 TS2304"]);
+    sample.record("index.ts", 2, 12, 2308, "already exported a member named 'format'");
+    if (!sample.isAmbiguous("index.ts", "format") || sample.isAmbiguous("other.ts", "format"))
+        fail("ambiguous export must be scoped to its declaring module");
+}
+
+// Two programs use the same paths, but only one barrel has conflicting exports.
+function checkProgramAmbiguity(): void {
+    const owners = new Map<string, Owner>();
+    for (const conflict of [false, true]) {
+        const entry = conflict ? "/conflict.ts" : "/clean.ts";
+        const sources = new Map([
+            [entry, 'import * as ns from "./index"; ns.format();'],
+            ["/index.ts", 'export * from "./a"; export * from "./b";'],
+            ["/a.ts", "export function format() {}"],
+            ["/b.ts", conflict ? "export function format() {}" : "export const other = 1;"],
+        ]);
+        const options = {
+            noLib: true,
+            types: [],
+            module: ts.ModuleKind.ESNext,
+            moduleResolution: ts.ModuleResolutionKind.Bundler,
+        };
+        const host = ts.createCompilerHost(options);
+        host.getCurrentDirectory = () => "/";
+        host.directoryExists = (path) => path === "/";
+        host.fileExists = (path) => sources.has(path);
+        host.readFile = (path) => sources.get(path);
+        registerProgram(ts.createProgram([entry], options, host), owners, (path) => path);
+    }
+    for (const path of ["/clean.ts", "/conflict.ts"]) {
+        const { sf, checker, diagnostics } = owners.get(path)!;
+        const call = usesOf(sf, checker).find((use) => use.kind === "calls");
+        const imported = call && importOf(call.node, checker);
+        if (
+            imported?.moduleFile !== "/index.ts" ||
+            imported.name !== "format" ||
+            diagnostics.isAmbiguous(imported.moduleFile, imported.name) !== (path === "/conflict.ts")
+        )
+            fail("namespace ambiguity must follow the module in its own program");
+    }
+}
+
+checkDiagnosticIdentity();
+checkProgramAmbiguity();
 const fixtures = readdirSync(fixturesDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !NOT_FIXTURES.has(d.name))
     .map((d) => d.name)
@@ -448,10 +572,18 @@ if (incomplete.length > 0) {
     console.error(`every folder under tests/fixtures is a fixture and needs expected.json: ${incomplete.join(", ")}`);
     process.exit(1);
 }
-for (const name of fixtures) {
-    const before = problems;
-    console.log(`fixture ${name}`);
-    checkFixture(name);
-    console.log(problems === before ? "  ✓ agrees with TypeScript " + ts.version : `  ${problems - before} problem(s)`);
+if (process.argv[2] === "--locations") {
+    const name = process.argv[3];
+    if (!name || !fixtures.includes(name)) throw new Error("Expected a known fixture name");
+    console.log(JSON.stringify(checkFixture(name)));
+} else {
+    for (const name of fixtures) {
+        const before = problems;
+        console.log(`fixture ${name}`);
+        checkFixture(name);
+        console.log(
+            problems === before ? "  ✓ agrees with TypeScript " + ts.version : `  ${problems - before} problem(s)`,
+        );
+    }
 }
 process.exitCode = problems === 0 ? 0 : 1;

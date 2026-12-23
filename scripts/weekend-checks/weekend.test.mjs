@@ -631,6 +631,7 @@ test("each kind of file has its checks, and they are the ones that CI runs", () 
         [
             "crates/adapters/codeatlas-scanner-fs fixtures",
             ...["symbols", "fallback", "semantics", "graph"].map((target) => `tests/fixtures ${target}`),
+            "crates/entrypoints/codeatlas-cli analyze",
         ],
     );
     assert.deepEqual(

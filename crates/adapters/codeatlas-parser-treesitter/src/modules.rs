@@ -116,14 +116,21 @@ impl Classes {
 struct Keywords(Vec<usize>);
 
 impl Keywords {
-    fn in_text(text: &str) -> Keywords {
-        let mut at: Vec<usize> = text
-            .match_indices("import")
-            .chain(text.match_indices("require"))
-            .map(|(i, _)| i)
-            .collect();
+    fn in_text(text: &str, budget: &super::Budget<'_>) -> Result<Keywords, super::ParseError> {
+        let mut at = Vec::new();
+        for word in ["import", "require"] {
+            budget.check()?;
+            for (i, _) in text.match_indices(word) {
+                if at.len().is_multiple_of(1024) {
+                    budget.check()?;
+                }
+                at.push(i);
+            }
+        }
+        budget.check()?;
         at.sort_unstable();
-        Keywords(at)
+        budget.check()?;
+        Ok(Keywords(at))
     }
 
     /// Whether one of the words starts within `start..end`.
@@ -146,14 +153,17 @@ pub(crate) fn sites(
     text: &str,
     index: &LineIndex<'_>,
     language: Language,
-) -> Vec<ModuleSite> {
+    budget: &super::Budget<'_>,
+) -> Result<Vec<ModuleSite>, super::ParseError> {
+    budget.check()?;
     let classes = Classes::of_language(language);
-    let keywords = Keywords::in_text(text);
+    let keywords = Keywords::in_text(text, budget)?;
     let finder = Finder { text, index };
     let mut out = Vec::new();
     let mut frames: Vec<Frame> = Vec::new();
     let mut cursor = root.walk();
     'walk: loop {
+        budget.check()?;
         let node = cursor.node();
         let in_type = match frames.last_mut() {
             None => false,
@@ -183,6 +193,7 @@ pub(crate) fn sites(
             continue;
         }
         loop {
+            budget.check()?;
             if cursor.goto_next_sibling() {
                 continue 'walk;
             }
@@ -192,7 +203,7 @@ pub(crate) fn sites(
             frames.pop();
         }
     }
-    out
+    Ok(out)
 }
 
 struct Finder<'a> {

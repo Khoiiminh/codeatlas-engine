@@ -81,7 +81,7 @@ export function assignProjects(inventory: Inventory, send: (m: Message) => void)
         const key = canonical(dir);
         let found = configsIn.get(key);
         if (!found) {
-            found = CONFIG_NAMES.map((name) => `${dir}/${name}`).filter((f) => ts.sys.fileExists(f));
+            found = CONFIG_NAMES.map((name) => `${dir}/${name}`).filter((f) => inventory.system.fileExists(f));
             configsIn.set(key, found);
         }
         return found;
@@ -92,7 +92,7 @@ export function assignProjects(inventory: Inventory, send: (m: Message) => void)
         visited.add(config.configFile);
         if (config.fileSet.has(file)) return config;
         for (const reference of config.references) {
-            const referenced = ts.sys.fileExists(reference) ? load(reference) : null;
+            const referenced = inventory.system.fileExists(reference) ? load(reference) : null;
             const owner = referenced && containing(referenced, file, visited);
             if (owner) return owner;
         }
@@ -143,10 +143,10 @@ export function assignProjects(inventory: Inventory, send: (m: Message) => void)
 }
 
 function parseConfig(configFile: string, inventory: Inventory, send: (m: Message) => void): Loaded | null {
-    const json = ts.readJsonConfigFile(configFile, (p) => ts.sys.readFile(p));
+    const json = ts.readJsonConfigFile(configFile, (p) => inventory.system.readFile(p));
     const parsed = ts.parseJsonSourceFileConfigFileContent(
         json,
-        ts.sys,
+        inventory.system,
         dirname(configFile),
         basename(configFile) === "jsconfig.json" ? JSCONFIG_DEFAULTS : {},
         configFile,

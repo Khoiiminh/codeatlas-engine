@@ -13,6 +13,9 @@ name = "codeatlas"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.6.7", default-features = false, features = ["std", "help", "usage"] }
+ctrlc = "3.5.4"
+serde_json.workspace = true
 codeatlas-core.workspace = true
 codeatlas-graph.workspace = true
 codeatlas-impact.workspace = true
@@ -23,6 +26,12 @@ codeatlas-scanner-fs.workspace = true
 codeatlas-parser-treesitter.workspace = true
 codeatlas-semantic-typescript.workspace = true
 codeatlas-storage-sqlite.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

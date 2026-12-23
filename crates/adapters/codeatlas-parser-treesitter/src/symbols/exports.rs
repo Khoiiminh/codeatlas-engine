@@ -39,6 +39,9 @@ impl<'t> Extractor<'_, 't> {
             // `export { a, b as c }`: the local names a and b.
             let mut cursor = clause.walk();
             for specifier in clause.named_children(&mut cursor) {
+                if self.stopped() {
+                    return;
+                }
                 if let Some(name) = specifier.child_by_field_name("name")
                     && name.kind() == "identifier"
                 {
@@ -104,6 +107,9 @@ impl<'t> Extractor<'_, 't> {
             "object" if whole => {
                 let mut cursor = right.walk();
                 for entry in right.named_children(&mut cursor) {
+                    if self.stopped() {
+                        return;
+                    }
                     let name = match entry.kind() {
                         "shorthand_property_identifier" => Some(entry),
                         "pair" => entry

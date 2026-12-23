@@ -22,8 +22,8 @@ use codeatlas_application::{
     CancellationToken, LanguageParser, ParseError, ParseInput, ParseLimits,
 };
 use codeatlas_core::{
-    AnalyzerName, Language, LineIndex, ParsedSource, SyntaxProblem, SyntaxProblemKind,
-    build_symbols,
+    AnalyzerName, Language, LineIndex, ModuleSite, ParsedSource, Position, SyntaxProblem,
+    SyntaxProblemKind, symbol::try_build_symbols,
 };
 use tree_sitter::{Node, ParseOptions, Parser, Tree};
 
@@ -43,6 +43,27 @@ const MAX_TEXT_BYTES: u64 = u32::MAX as u64;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TreeSitterParser;
 
+// A single budget spans the native parse and every subsequent traversal.
+struct Budget<'a> {
+    start: Instant,
+    limits: &'a ParseLimits,
+    cancel: &'a dyn CancellationToken,
+}
+
+impl Budget<'_> {
+    fn check(&self) -> Result<(), ParseError> {
+        if self.cancel.is_cancelled() {
+            return Err(ParseError::Cancelled);
+        }
+        if let Some(after) = self.limits.timeout
+            && self.start.elapsed() >= after
+        {
+            return Err(ParseError::TimedOut { after });
+        }
+        Ok(())
+    }
+}
+
 impl TreeSitterParser {
     /// The Tree-sitter grammar used for `language`.
     pub fn grammar(language: Language) -> tree_sitter::Language {
@@ -56,12 +77,7 @@ impl TreeSitterParser {
     /// Parses `text` (without a leading byte order mark) into a Tree-sitter tree. Tree-sitter
     /// calls the progress callback while it works; that is where the time limit and
     /// cancellation stop it, so even one slow file stops promptly.
-    fn tree(
-        text: &str,
-        language: Language,
-        limits: &ParseLimits,
-        cancel: &dyn CancellationToken,
-    ) -> Result<Tree, ParseError> {
+    fn tree(text: &str, language: Language, budget: &Budget<'_>) -> Result<Tree, ParseError> {
         let bytes = text.len() as u64;
         if bytes > MAX_TEXT_BYTES {
             return Err(ParseError::TooLarge {
@@ -76,19 +92,12 @@ impl TreeSitterParser {
 
         let source = text.as_bytes();
         let mut read = |offset: usize, _| source.get(offset..).unwrap_or_default();
-        let started = Instant::now();
-        let mut stopped: Option<ParseError> = None;
-        let mut progress = |_: &tree_sitter::ParseState| {
-            if cancel.is_cancelled() {
-                stopped = Some(ParseError::Cancelled);
-                return ControlFlow::Break(());
-            }
-            match limits.timeout {
-                Some(limit) if started.elapsed() >= limit => {
-                    stopped = Some(ParseError::TimedOut { after: limit });
-                    ControlFlow::Break(())
-                }
-                _ => ControlFlow::Continue(()),
+        let mut stopped = None;
+        let mut progress = |_: &tree_sitter::ParseState| match budget.check() {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => {
+                stopped = Some(error);
+                ControlFlow::Break(())
             }
         };
         let options = ParseOptions::new().progress_callback(&mut progress);
@@ -111,30 +120,52 @@ impl LanguageParser for TreeSitterParser {
         limits: &ParseLimits,
         cancel: &dyn CancellationToken,
     ) -> Result<ParsedSource, ParseError> {
-        if cancel.is_cancelled() {
-            return Err(ParseError::Cancelled);
-        }
+        let budget = Budget {
+            start: Instant::now(),
+            limits,
+            cancel,
+        };
+        budget.check()?;
         // Editors drop a byte order mark from the document text, so positions do too.
         let text = input.text.strip_prefix(BOM).unwrap_or(input.text);
-        let tree = Self::tree(text, input.language, limits, cancel)?;
-        let index = LineIndex::new(text);
-        let (problems, truncated) = syntax_problems(tree.root_node(), &index, limits.max_problems);
-        let extracted = symbols::extract(
-            tree.root_node(),
-            text,
+        let tree = Self::tree(text, input.language, &budget)?;
+        budget.check()?;
+        let index = LineIndex::try_new(text, || budget.check())?;
+        let (problems, truncated) = syntax_problems(tree.root_node(), &index, &budget)?;
+        let extracted = symbols::extract(tree.root_node(), text, input.language, &index, &budget)?;
+        let symbols = try_build_symbols(
+            input.path,
+            extracted.declared,
+            &extracted.exported_names,
+            || budget.check(),
+        )?;
+        let modules = modules::sites(tree.root_node(), text, &index, input.language, &budget)?;
+        drop(tree);
+        budget.check()?;
+        let parsed = ParsedSource::try_new(
+            input.path.clone(),
             input.language,
-            &index,
-            limits.max_symbols,
-        );
-        let symbols = build_symbols(input.path, extracted.declared, &extracted.exported_names);
-        let modules = modules::sites(tree.root_node(), text, &index, input.language);
-        Ok(
-            ParsedSource::new(input.path.clone(), input.language, problems, truncated)
-                .with_symbols(symbols, extracted.truncated)
-                .with_modules(modules)
-                .with_end(index.position(text.len())),
-        )
+            problems,
+            truncated,
+            || budget.check(),
+        )?
+        .with_symbols(symbols, extracted.truncated);
+        finish(parsed, modules, index.position(text.len()), &budget)
     }
+}
+
+fn finish(
+    parsed: ParsedSource,
+    modules: Vec<ModuleSite>,
+    end: Position,
+    budget: &Budget<'_>,
+) -> Result<ParsedSource, ParseError> {
+    let parsed = parsed
+        .try_with_modules(modules, || budget.check())?
+        .with_end(end);
+    // A sort or deduplication may have consumed the remaining time.
+    budget.check()?;
+    Ok(parsed)
 }
 
 /// Every recovery point under `root`, in document order, up to `max`. Returns whether there
@@ -146,14 +177,16 @@ impl LanguageParser for TreeSitterParser {
 fn syntax_problems(
     root: Node<'_>,
     index: &LineIndex<'_>,
-    max: usize,
-) -> (Vec<SyntaxProblem>, bool) {
+    budget: &Budget<'_>,
+) -> Result<(Vec<SyntaxProblem>, bool), ParseError> {
+    budget.check()?;
     let mut problems = Vec::new();
     if !root.has_error() {
-        return (problems, false);
+        return Ok((problems, false));
     }
     let mut cursor = root.walk();
     loop {
+        budget.check()?;
         let node = cursor.node();
         let problem = if node.is_error() {
             Some(SyntaxProblemKind::Unexpected)
@@ -166,8 +199,8 @@ fn syntax_problems(
         };
         let found = problem.is_some();
         if let Some(kind) = problem {
-            if problems.len() == max {
-                return (problems, true);
+            if problems.len() == budget.limits.max_problems {
+                return Ok((problems, true));
             }
             problems.push(SyntaxProblem {
                 range: index.range(node.start_byte(), node.end_byte()),
@@ -181,11 +214,12 @@ fn syntax_problems(
         }
         // Move to the next sibling, climbing up as needed; stop when back at the root.
         loop {
+            budget.check()?;
             if cursor.goto_next_sibling() {
                 break;
             }
             if !cursor.goto_parent() {
-                return (problems, false);
+                return Ok((problems, false));
             }
         }
     }
@@ -194,6 +228,88 @@ fn syntax_problems(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_after_module_normalization_cannot_return_success() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct StopAfterNormalization(AtomicUsize);
+        impl CancellationToken for StopAfterNormalization {
+            fn is_cancelled(&self) -> bool {
+                // Allow both checks inside try_with_modules, cancel at return.
+                self.0.fetch_add(1, Ordering::Relaxed) >= 2
+            }
+        }
+        let limits = ParseLimits {
+            timeout: None,
+            ..ParseLimits::default()
+        };
+        let cancel = StopAfterNormalization(0.into());
+        let budget = Budget {
+            start: Instant::now(),
+            limits: &limits,
+            cancel: &cancel,
+        };
+        let parsed = ParsedSource::new(
+            codeatlas_core::RepoPath::new("a.ts").unwrap(),
+            Language::TypeScript,
+            vec![],
+            false,
+        );
+        assert!(matches!(
+            finish(parsed, vec![], Position::new(0, 0), &budget),
+            Err(ParseError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn each_post_tree_walk_can_stop_mid_pass() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct StopAfterOne(AtomicUsize);
+        impl CancellationToken for StopAfterOne {
+            fn is_cancelled(&self) -> bool {
+                self.0.fetch_add(1, Ordering::Relaxed) >= 1
+            }
+        }
+        let text = "import { x } from './x'; const = ;\n".repeat(600);
+        let language = Language::TypeScript;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&TreeSitterParser::grammar(language))
+            .unwrap();
+        let tree = parser.parse(&text, None).unwrap();
+        let root = tree.root_node();
+        assert!(root.has_error());
+        let index = LineIndex::new(&text);
+        let limits = ParseLimits {
+            timeout: None,
+            ..ParseLimits::default()
+        };
+        let cancel = StopAfterOne(0.into());
+        let budget = Budget {
+            start: Instant::now(),
+            limits: &limits,
+            cancel: &cancel,
+        };
+        assert!(matches!(
+            LineIndex::try_new(&text, || budget.check()),
+            Err(ParseError::Cancelled)
+        ));
+        cancel.0.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            syntax_problems(root, &index, &budget),
+            Err(ParseError::Cancelled)
+        ));
+        cancel.0.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            symbols::extract(root, &text, language, &index, &budget),
+            Err(ParseError::Cancelled)
+        ));
+        cancel.0.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            modules::sites(root, &text, &index, language, &budget),
+            Err(ParseError::Cancelled)
+        ));
+    }
 
     #[test]
     fn every_language_has_a_compatible_grammar() {
