@@ -253,7 +253,22 @@ fn explicit_program_with_search(
         }
         std::env::current_dir().map_err(|_| UNSAFE)?.join(path)
     };
-    let outside = |path: &Path| outside_target(path, root) && outside_target(path, lexical_root);
+    // The walk can expand symlinks in the repository alias's parent before
+    // reaching the alias itself. Keep that spelling guarded even after a
+    // missing component stops filesystem lookups.
+    let root_with_resolved_parent = lexical_root
+        .parent()
+        .zip(lexical_root.file_name())
+        .map(|(parent, name)| parent.canonicalize().map(|parent| parent.join(name)))
+        .transpose()
+        .map_err(|_| UNSAFE)?;
+    let outside = |path: &Path| {
+        outside_target(path, root)
+            && outside_target(path, lexical_root)
+            && root_with_resolved_parent
+                .as_ref()
+                .is_none_or(|alias| outside_target(path, alias))
+    };
     let searchable_directory = |directory: &Path| -> Result<bool, &'static str> {
         match std::fs::symlink_metadata(directory) {
             Ok(metadata) if metadata.is_dir() => {}
@@ -703,6 +718,9 @@ mod tests {
             std::fs::create_dir(path).unwrap();
         }
         std::fs::write(outside.join("canary.mjs"), "synthetic").unwrap();
+        // The walker expands any symlink in the temporary directory's prefix.
+        let inspected_blocked = inspectable_path(&blocked.canonicalize().unwrap()).unwrap();
+        let injected = std::cell::Cell::new(false);
         let candidate = if terminal {
             blocked.join(".")
         } else {
@@ -713,12 +731,17 @@ mod tests {
             &root.canonicalize().unwrap(),
             &root,
             |directory| {
-                if directory == blocked {
+                if directory == inspected_blocked {
+                    injected.set(true);
                     Err(std::io::Error::from(kind))
                 } else {
                     std::fs::symlink_metadata(directory.join("."))
                 }
             },
+        );
+        assert!(
+            injected.get(),
+            "the search probe must visit the blocked directory"
         );
         if matches!(
             kind,
@@ -821,6 +844,39 @@ mod tests {
         assert_eq!(
             explicit_program(&link.join("../script.mjs"), &canonical, &root).unwrap(),
             script.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn aliased_parent_preserves_repository_alias_guard_after_missing_component() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let physical = temp.path().join("physical");
+        let parent_alias = temp.path().join("parent-alias");
+        let root = physical.join("repo");
+        let outside = physical.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        symlink(&physical, &parent_alias).unwrap();
+        symlink("repo", physical.join("repo-alias")).unwrap();
+        let tool = outside.join("tool");
+        std::fs::write(&tool, "synthetic").unwrap();
+
+        let repo_alias = parent_alias.join("repo-alias");
+        let canonical = root.canonicalize().unwrap();
+        assert_eq!(
+            explicit_program(
+                &parent_alias.join("outside/missing/../../repo-alias/tool"),
+                &canonical,
+                &repo_alias,
+            ),
+            Err("programs and analyzer scripts must be outside the analyzed repository"),
+        );
+        assert_eq!(
+            explicit_program(&parent_alias.join("outside/tool"), &canonical, &repo_alias),
+            Ok(tool.canonicalize().unwrap()),
         );
     }
 
