@@ -49,6 +49,62 @@ fn resolve(resolver: &TypeScriptResolver) -> Result<SemanticOutput, SemanticErro
 
 const HELLO: &str = "send({ type: \"hello\", protocol: 2 });";
 
+#[cfg(unix)]
+#[test]
+fn bare_runtime_uses_parent_path_without_passing_it_to_the_analyzer() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    // Give just this test a private PATH without racing other tests in the process.
+    const CHILD: &str = "CODEATLAS_TEST_PATH_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = fake(
+            &dir,
+            r#"if ("PATH" in process.env || "NODE_OPTIONS" in process.env) process.exit(20);
+               send({ type: "hello", protocol: 2 });
+               for (const entry of request.files) file(entry.path);
+               send({ type: "done", peakRssBytes: 1 });"#,
+        );
+        let output = resolve(&resolver(Path::new("fixture-node"), &script)).unwrap();
+        assert_eq!(output.files.len(), 3);
+        assert_eq!(output.failure, None);
+        return;
+    }
+
+    let Some(node) = node() else { return };
+    let executable = Command::new(node)
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(executable.status.success());
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    symlink("/bin/false", repo.join("fixture-node")).unwrap();
+    let runtime = String::from_utf8(executable.stdout).unwrap();
+    symlink(runtime.trim_end(), dir.path().join("fixture-node")).unwrap();
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "bare_runtime_uses_parent_path_without_passing_it_to_the_analyzer",
+        ])
+        .current_dir(&repo)
+        .env(CHILD, "1")
+        .env(
+            "PATH",
+            std::env::join_paths([repo.as_path(), dir.path()]).unwrap(),
+        )
+        .env("NODE_OPTIONS", "--no-warnings")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn n03_large_fatal_and_stderr_keep_detail_once_for_many_unreported_files() {
     let Some(node) = node() else { return };

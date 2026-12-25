@@ -82,7 +82,8 @@ pub struct AnalyzerCommand {
 }
 
 impl AnalyzerCommand {
-    /// `node <script>`. `node` may be a bare name, looked up on `PATH`.
+    /// `node <script>`. On Unix, bare names use absolute directories on the parent's
+    /// `PATH`, excluding the analyzed repository. The CLI supplies a validated path.
     pub fn node(node: impl Into<PathBuf>, script: impl Into<PathBuf>) -> Self {
         AnalyzerCommand {
             program: node.into(),
@@ -167,7 +168,12 @@ impl SemanticResolver for TypeScriptResolver {
             SemanticError::Unavailable(format!("the request could not be written: {e}"))
         })?;
 
-        let mut child = self.spawn()?;
+        let mut child = self.spawn(&root).map_err(|e| {
+            SemanticError::Unavailable(format!(
+                "could not start {}: {e}",
+                self.command.program.display()
+            ))
+        })?;
         let mut cleanup = ChildCleanup::new(&mut child);
         let session = Session::start(
             cleanup.child,
@@ -435,8 +441,45 @@ fn read_events(stdout: impl Read, sender: mpsc::SyncSender<Event>, limits: Proto
 }
 
 impl TypeScriptResolver {
-    fn spawn(&self) -> Result<Child, SemanticError> {
-        let mut command = Command::new(&self.command.program);
+    fn spawn(&self, lexical_root: &Path) -> std::io::Result<Child> {
+        let program = &self.command.program;
+        // On Unix env_clear also removes the search path used to locate a bare
+        // executable. Resolve it here without giving that PATH to the analyzer.
+        if cfg!(unix) && program.file_name() == Some(program.as_os_str()) {
+            use std::io::ErrorKind;
+
+            let root = lexical_root.canonicalize()?;
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut last_error = std::io::Error::from(ErrorKind::NotFound);
+            for dir in std::env::split_paths(&path) {
+                if !dir.is_absolute() || dir.starts_with(lexical_root) {
+                    continue;
+                }
+                let Ok(dir) = dir.canonicalize() else {
+                    continue;
+                };
+                if dir.starts_with(&root) {
+                    continue;
+                }
+                let Ok(candidate) = dir.join(program).canonicalize() else {
+                    continue;
+                };
+                if candidate.starts_with(&root) || !candidate.is_file() {
+                    continue;
+                }
+                // Let the OS check effective execute access, including ACLs.
+                match self.spawn_program(&candidate) {
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => last_error = e,
+                    other => return other,
+                }
+            }
+            return Err(last_error);
+        }
+        self.spawn_program(program)
+    }
+
+    fn spawn_program(&self, program: &Path) -> std::io::Result<Child> {
+        let mut command = Command::new(program);
         // No inherited Node preloads, module search paths or compiler injection.
         command.env_clear();
         for name in [
@@ -464,12 +507,7 @@ impl TypeScriptResolver {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        command.spawn().map_err(|e| {
-            SemanticError::Unavailable(format!(
-                "could not start {}: {e}",
-                self.command.program.display()
-            ))
-        })
+        command.spawn()
     }
 
     fn read(&self, session: &Session, files: &[SourceFile], run: &RunContext<'_>) -> Outcome {
