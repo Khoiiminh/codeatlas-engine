@@ -5,14 +5,14 @@
 // messages in any order, and last "done" (or "fatal" if it cannot go on). stderr is free-form
 // text for people, never parsed. Change PROTOCOL_VERSION whenever a message changes shape.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface Request {
     protocol: number;
     /** Absolute path of the repository root. */
     root: string;
     /** The files to analyse: repository-relative, with "/" separators. */
-    files: string[];
+    files: { path: string; sizeBytes: number }[];
     /** Stack of the analysis thread, in MiB (deep import chains recurse deeply). */
     stackSizeMb?: number;
     /** Heap limit of the analysis thread, in MiB; the thread stops cleanly beyond it. */

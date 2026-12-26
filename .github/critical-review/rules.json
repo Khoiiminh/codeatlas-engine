@@ -128,7 +128,7 @@
         "/crates/domain/codeatlas-graph/src/",
         "/crates/domain/codeatlas-impact/src/",
         "/crates/application/codeatlas-application/src/",
-        "/crates/adapters/codeatlas-protocol/src/mapping.rs",
+        "/crates/adapters/codeatlas-protocol/src/",
         "/packages/typescript-analyzer/src/analysis/analyze.ts",
         "/packages/typescript-analyzer/src/analysis/positions.ts",
         "/packages/typescript-analyzer/src/analysis/references.ts"
@@ -198,8 +198,7 @@
     "/.gitignore",
     "/.prettierignore",
     "/.prettierrc.json",
-    "/crates/domain/codeatlas-core/src/syntax.rs",
-    "/crates/adapters/codeatlas-protocol/src/analysis.rs"
+    "/crates/domain/codeatlas-core/src/syntax.rs"
   ],
   "optionalJobs": ["benchmark"],
   "branchRules": {

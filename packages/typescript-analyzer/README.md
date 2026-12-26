@@ -7,7 +7,7 @@ A Node program that uses the TypeScript Compiler API to resolve imports, calls, 
 ```text
 src/
 ├── main.ts                 stdio entry: says hello, reads the request, runs the analysis on a worker thread
-├── protocol/messages.ts    the messages exchanged with the Rust adapter (protocol version 1)
+├── protocol/messages.ts    the messages exchanged with the Rust adapter (protocol version 2)
 └── analysis/
     ├── worker.ts           the analysis thread (large stack, optional heap limit)
     ├── analyze.ts          one program per project, analysed and released in turn
@@ -27,8 +27,10 @@ Node 26 (`.node-version`) runs the TypeScript sources directly; there is no buil
 ```sh
 npm ci
 npm run typecheck
-echo '{"protocol":1,"root":"/path/to/repo","files":["src/a.ts"]}' | node src/main.ts
+echo '{"protocol":2,"root":"/path/to/repo","files":[{"path":"src/a.ts","sizeBytes":42}]}' | node src/main.ts
 ```
+
+Set `sizeBytes` to each file's scanned length in bytes, including any byte order mark. Version 2 requires this limit. Update the Rust adapter and analyzer together.
 
 The output is one JSON message per line on stdout: `hello`, then `project`, `problem`, `file` and `failed` messages, then `done` (or `fatal`). Positions are zero-based, with characters in UTF-16 code units. A declaration is given by its file and the start of its name; the engine finds the symbol there.
 

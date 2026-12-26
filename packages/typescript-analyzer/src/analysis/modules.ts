@@ -57,7 +57,7 @@ export function createModuleResolver(
             }
             if (isPathLike(specifier)) {
                 const candidate = resolve(dirname(sourceFile.fileName), specifier);
-                return { kind: "unresolved", reason: ts.sys.fileExists(candidate) ? "unsupported" : "not_found" };
+                return { kind: "unresolved", reason: host.fileExists(candidate) ? "unsupported" : "not_found" };
             }
             if (matchesPaths(options.paths, specifier) || !isPackageName(specifier)) {
                 return { kind: "unresolved", reason: "not_found" };

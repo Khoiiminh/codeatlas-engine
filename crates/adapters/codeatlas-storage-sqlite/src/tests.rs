@@ -4,6 +4,24 @@ use codeatlas_application::{CancellationToken, NoProgress};
 use serde_json::json;
 use std::path::PathBuf;
 
+#[test]
+fn n02_integrity_responder_spawn_failure_is_unavailable_without_panic() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let result = SqliteStore::integrity_check_with_builder(
+        &mut conn,
+        &RunContext::detached(),
+        std::thread::Builder::new().stack_size(usize::MAX),
+    );
+    assert!(
+        matches!(result, Err(StorageError::Unavailable(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        SqliteStore::integrity_check(&mut conn, &RunContext::detached()).unwrap(),
+        "ok"
+    );
+}
+
 fn sample(id: &str) -> Snapshot {
     serde_json::from_value::<codec::Snapshot>(json!({
         "info": {"snapshotId":id,"repository":{"name":"synthetic"},"source":{"contentFingerprint":"ab".repeat(32)},
@@ -40,6 +58,20 @@ fn database() -> PathBuf {
 }
 static RUN: std::sync::LazyLock<RunContext<'static>> =
     std::sync::LazyLock::new(RunContext::detached);
+
+#[test]
+fn a1_s01_file_backed_open_rejects_ephemeral_sqlite_selectors() {
+    for path in [":memory:", ""] {
+        assert!(
+            SqliteStore::open(path).is_err(),
+            "{path:?} cannot be a durable store"
+        );
+    }
+    assert!(
+        SqliteStore::in_memory().is_ok(),
+        "explicit test-only memory API remains separate"
+    );
+}
 
 #[test]
 fn preserves_optional_fields_metadata_evidence_and_sql_text_after_reopen() {
@@ -812,6 +844,7 @@ fn traversal_expands_shared_node_at_shortest_distance() {
 #[test]
 fn stored_identity_and_all_location_paths_are_validated() {
     for defect in [
+        "empty-file-name",
         "short-name",
         "external-empty",
         "external-name",
@@ -821,6 +854,7 @@ fn stored_identity_and_all_location_paths_are_validated() {
     ] {
         let mut s = sample("bad");
         match defect {
+            "empty-file-name" => s.nodes[0].name.clear(),
             "short-name" => s.nodes[1].name = "total".into(),
             "external-empty" | "external-name" => {
                 let mut n = s.nodes[0].clone();

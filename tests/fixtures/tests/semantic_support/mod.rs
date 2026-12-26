@@ -22,10 +22,17 @@ pub fn engine_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn skip_allowed(value: Option<&std::ffi::OsStr>, ci: bool) -> bool {
+    !ci && value == Some(std::ffi::OsStr::new("1"))
+}
+
 /// Tests that need Node fail without it, so a missing tool cannot look like a passing test. On a
 /// machine without Node, CODEATLAS_SKIP_NODE_TESTS=1 skips them; CI must run them (ADR-0017).
 fn cannot_run(reason: &str) {
-    let skip = env::var_os("CODEATLAS_SKIP_NODE_TESTS").is_some() && env::var_os("CI").is_none();
+    let skip = skip_allowed(
+        env::var_os("CODEATLAS_SKIP_NODE_TESTS").as_deref(),
+        env::var_os("CI").is_some(),
+    );
     assert!(
         skip,
         "{reason}. To skip these tests outside CI, set CODEATLAS_SKIP_NODE_TESTS=1."
@@ -97,5 +104,14 @@ impl SemanticResolver for Unavailable {
         _: &RunContext<'_>,
     ) -> Result<SemanticOutput, SemanticError> {
         Err(SemanticError::Unavailable("no Node.js runtime".into()))
+    }
+}
+
+#[test]
+fn only_explicit_one_skips_outside_ci() {
+    for value in [None, Some(""), Some("0"), Some("true"), Some("1")] {
+        let setting = value.map(std::ffi::OsStr::new);
+        assert_eq!(skip_allowed(setting, false), value == Some("1"));
+        assert!(!skip_allowed(setting, true));
     }
 }

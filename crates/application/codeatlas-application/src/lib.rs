@@ -8,6 +8,7 @@
 pub mod analyze;
 pub mod graph;
 pub mod parse;
+pub mod publish;
 pub mod query;
 pub mod run;
 pub mod scan;

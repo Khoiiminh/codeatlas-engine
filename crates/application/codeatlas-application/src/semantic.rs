@@ -77,6 +77,8 @@ pub struct ProjectProblem {
 /// What a resolver returns for one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SemanticOutput {
+    /// A run-level interruption; reported even if every file already has results.
+    pub failure: Option<String>,
     /// In any order.
     pub files: Vec<ResolvedFile>,
     pub failed: Vec<SemanticFailure>,
@@ -134,6 +136,7 @@ pub trait SemanticResolver: Send + Sync {
 /// The result of [`ResolveSemantics`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SemanticReport {
+    pub failure: Option<String>,
     /// In path order, then by position within each file.
     pub relationships: Vec<Relationship>,
     /// The files whose results were linked, in path order: semantic evidence decides their
@@ -153,6 +156,14 @@ impl SemanticReport {
     /// then one `CA2002` warning per project problem.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = Vec::new();
+        if let Some(message) = &self.failure {
+            out.push(Diagnostic {
+                severity: Severity::Warning,
+                code: DiagnosticCode::SEMANTICS_UNAVAILABLE,
+                message: format!("Semantic analyzer stopped before completing the run ({message}); valid per-file results were retained."),
+                location: None,
+            });
+        }
         if let Some(message) = &self.unavailable {
             out.push(Diagnostic {
                 severity: Severity::Warning,
@@ -164,12 +175,29 @@ impl SemanticReport {
             });
         }
         for failure in &self.failed {
+            // The adapter normally supplies a short reason. Do not format arbitrary
+            // port-provided payloads again for every file before publication sanitizes them.
+            let reason = match &failure.reason {
+                SemanticFailureReason::ChangedSinceScan => "file changed since it was scanned",
+                SemanticFailureReason::Unreadable(message) if message.len() > 192 => {
+                    "file could not be read"
+                }
+                SemanticFailureReason::AnalyzerFailed(message) if message.len() > 192 => {
+                    "the analyzer stopped before reporting this file"
+                }
+                _ => "",
+            };
+            let reason = if reason.is_empty() {
+                failure.reason.to_string()
+            } else {
+                reason.to_owned()
+            };
             out.push(Diagnostic {
                 severity: Severity::Warning,
                 code: DiagnosticCode::SEMANTICS_UNAVAILABLE,
                 message: format!(
                     "Semantic analysis failed for this file ({}): its calls, references and heritage clauses are missing, and its import targets are only inferred from the specifiers.",
-                    failure.reason
+                    reason
                 ),
                 location: Some(SourceLocation {
                     path: failure.path.clone(),
@@ -268,6 +296,7 @@ impl<'a> ResolveSemantics<'a> {
             .flat_map(|(path, facts)| link(path, facts, &symbols, &analyzer))
             .collect();
         Ok(SemanticReport {
+            failure: output.failure,
             relationships,
             resolved: resolved.into_keys().collect(),
             failed: failed
@@ -299,6 +328,69 @@ mod tests {
 
     fn path(p: &str) -> RepoPath {
         RepoPath::new(p).unwrap()
+    }
+
+    #[test]
+    fn n03_diagnostics_do_not_format_large_raw_failure_text_per_file() {
+        let raw = "RAW_FATAL_PAYLOAD".repeat(4096);
+        let report = SemanticReport {
+            failed: (0..500)
+                .map(|i| SemanticFailure {
+                    path: path(&format!("f{i}.ts")),
+                    reason: SemanticFailureReason::AnalyzerFailed(raw.clone()),
+                })
+                .collect(),
+            ..SemanticReport::default()
+        };
+        let diagnostics = report.diagnostics();
+        assert_eq!(diagnostics.len(), 500);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d.message.len() <= 512 && !d.message.contains("RAW_FATAL_PAYLOAD")),
+            "diagnostics must format short fixed reasons instead of raw payloads"
+        );
+    }
+
+    #[test]
+    fn a1_s02_run_failure_survives_complete_and_empty_inventories() {
+        for inventory in [inventory(), Inventory::new(vec![], vec![]).unwrap()] {
+            let fake = Fake::new(Ok(SemanticOutput {
+                files: inventory
+                    .files()
+                    .iter()
+                    .map(|file| ResolvedFile {
+                        path: file.path.clone(),
+                        content_hash: file.content_hash,
+                        facts: SemanticFacts::default(),
+                    })
+                    .collect(),
+                failure: Some("synthetic premature exit".into()),
+                ..SemanticOutput::default()
+            }));
+            let report = ResolveSemantics::new(&fake)
+                .execute(
+                    Path::new("synthetic"),
+                    &inventory,
+                    &ParseReport::default(),
+                    &RunContext::detached(),
+                )
+                .unwrap();
+            assert_eq!(
+                report.resolved.len(),
+                inventory.files().len(),
+                "valid file results remain"
+            );
+            assert!(report.failed.is_empty());
+            assert_eq!(
+                report
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.code.as_str() == "CA2001")
+                    .count(),
+                1
+            );
+        }
     }
 
     fn hash(n: u8) -> ContentHash {

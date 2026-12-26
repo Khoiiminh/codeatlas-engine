@@ -246,6 +246,19 @@ pub fn build_symbols(
     declared: Vec<DeclaredSymbol>,
     exported_names: &BTreeSet<String>,
 ) -> Vec<Symbol> {
+    try_build_symbols(path, declared, exported_names, || {
+        Ok::<_, std::convert::Infallible>(())
+    })
+    .unwrap()
+}
+
+/// Build the same symbols with cancellation checkpoints while grouping and merging.
+pub fn try_build_symbols<E>(
+    path: &RepoPath,
+    declared: Vec<DeclaredSymbol>,
+    exported_names: &BTreeSet<String>,
+    mut check: impl FnMut() -> Result<(), E>,
+) -> Result<Vec<Symbol>, E> {
     struct Group {
         segments: Vec<String>,
         declarations: Vec<Declaration>,
@@ -253,6 +266,7 @@ pub fn build_symbols(
     }
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     for d in declared {
+        check()?;
         if d.qualified_name.is_empty() {
             continue;
         }
@@ -270,6 +284,7 @@ pub fn build_symbols(
     let mut symbols: Vec<Symbol> = groups
         .into_iter()
         .map(|(qualified_name, mut group)| {
+            check()?;
             group.declarations.sort();
             group.declarations.dedup();
             let kind = group
@@ -285,7 +300,7 @@ pub fn build_symbols(
             let parent = (!module_scope).then(|| {
                 SymbolId::new(path, &group.segments[..group.segments.len() - 1].join("."))
             });
-            Symbol {
+            Ok(Symbol {
                 id: SymbolId::new(path, &qualified_name),
                 path: path.clone(),
                 name,
@@ -294,14 +309,16 @@ pub fn build_symbols(
                 parent,
                 exported,
                 declarations: group.declarations,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_, E>>()?;
+    check()?;
     symbols.sort_by(|a, b| {
         (a.declarations[0].range.start(), &a.qualified_name)
             .cmp(&(b.declarations[0].range.start(), &b.qualified_name))
     });
-    symbols
+    check()?;
+    Ok(symbols)
 }
 
 /// Why a parser stopped extracting symbols before the end of a file.

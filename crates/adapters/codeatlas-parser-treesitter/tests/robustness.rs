@@ -206,3 +206,36 @@ fn cancellation_stops_a_file_in_the_middle() {
             .is_clean()
     );
 }
+
+#[test]
+fn a_small_tree_cannot_bypass_the_deadline_or_late_cancellation() {
+    assert!(matches!(
+        parse(
+            Language::TypeScript,
+            "a.ts",
+            "let x;",
+            ParseLimits {
+                timeout: Some(Duration::ZERO),
+                ..no_timeout()
+            }
+        ),
+        Err(ParseError::TimedOut { .. })
+    ));
+    let path = RepoPath::new("a.ts").unwrap();
+    let input = ParseInput {
+        path: &path,
+        language: Language::TypeScript,
+        text: "let x;",
+    };
+    assert_eq!(
+        TreeSitterParser.parse(
+            &input,
+            &no_timeout(),
+            &CancelAfter {
+                checks: Default::default(),
+                allowed: 2
+            }
+        ),
+        Err(ParseError::Cancelled)
+    );
+}

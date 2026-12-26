@@ -29,12 +29,26 @@ export function createAnalysisHost(
     const reads = new Map<string, ReadResult | { error: string }>();
     const libraryDir = canonical(toSlashes(dirname(ts.getDefaultLibFilePath(options)))) + "/";
     const original = host.getSourceFile.bind(host);
+    if (inventory.system !== ts.sys) {
+        const { fileExists, directoryExists, getDirectories, readDirectory, realpath } = inventory.system;
+        Object.assign(host, { fileExists, directoryExists, getDirectories, readDirectory, realpath });
+    }
+    const readFile = inventory.system === ts.sys ? host.readFile.bind(host) : inventory.system.readFile;
+    host.readFile = (name) => {
+        const file = inventory.get(name);
+        if (!file) return readFile(name);
+        try {
+            return Inventory.read(file).text;
+        } catch {
+            return undefined;
+        }
+    };
 
     host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
         const file = inventory.get(fileName);
         if (file) {
             try {
-                const { text, sha256 } = Inventory.read(file.fileName);
+                const { text, sha256 } = Inventory.read(file);
                 reads.set(file.path, { sha256 });
                 return ts.createSourceFile(fileName, text, languageVersionOrOptions, true);
             } catch (error) {

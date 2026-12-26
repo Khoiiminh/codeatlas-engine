@@ -185,8 +185,10 @@ pub enum SkipReason {
     NotUtf8,
     /// A symbolic link; links are never followed, so the inventory cannot escape the root.
     Symlink,
-    /// A path whose name is not valid Unicode; the stored path is a lossy rendering.
+    /// A path whose name is not valid Unicode; the stored path is an opaque identifier.
     NonUnicodePath,
+    /// A valid native filename that cannot be represented by RepoPath (for example POSIX `\`).
+    UnrepresentablePath,
     /// The file or folder could not be read.
     Unreadable { message: String },
 }
@@ -268,6 +270,10 @@ impl Inventory {
                         "it is a symbolic link, and links are not followed".to_string()
                     }
                     SkipReason::NonUnicodePath => "its name is not valid Unicode".to_string(),
+                    SkipReason::UnrepresentablePath => {
+                        "its name cannot be represented as a repository-relative source path"
+                            .to_string()
+                    }
                     SkipReason::Unreadable { message } => {
                         format!("it could not be read: {message}")
                     }
@@ -365,7 +371,11 @@ impl IgnorePolicy {
     }
 
     pub fn ignores_dir(&self, dir: &RepoPath) -> bool {
-        self.dir_names.contains(dir.file_name()) || self.dir_paths.contains(dir)
+        self.dir_names.contains(dir.file_name())
+            || self.dir_paths.contains(dir)
+            || (cfg!(windows)
+                && self.dir_names.contains(".codeatlas")
+                && dir.file_name().eq_ignore_ascii_case(".codeatlas"))
     }
 }
 
@@ -527,6 +537,16 @@ mod tests {
         assert!(custom.ignores_dir(&p("legacy/vendor")));
         assert!(!custom.ignores_dir(&p("vendor")));
         assert!(!IgnorePolicy::none().ignores_dir(&p("node_modules")));
+    }
+
+    #[test]
+    fn a1_s04_mandatory_codeatlas_name_handles_windows_case_aliases() {
+        let policy = IgnorePolicy::none().ignore_name(".codeatlas");
+        assert!(policy.ignores_dir(&p("src/.codeatlas")));
+        assert_eq!(policy.ignores_dir(&p("src/.CodeAtlas")), cfg!(windows));
+        assert_eq!(policy.ignores_dir(&p(".CODEATLAS")), cfg!(windows));
+        assert!(!IgnorePolicy::none().ignores_dir(&p(".CodeAtlas")));
+        assert!(!policy.ignores_dir(&p(".codeatlas-other")));
     }
 
     #[test]

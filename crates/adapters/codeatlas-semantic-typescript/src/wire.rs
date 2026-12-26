@@ -1,4 +1,4 @@
-//! Protocol version 1 between this adapter and `packages/typescript-analyzer` (ADR-0015): the
+//! Protocol version 2 between this adapter and `packages/typescript-analyzer` (ADR-0015): the
 //! request it writes to the analyzer's stdin, and the messages the analyzer writes to stdout,
 //! one JSON object per line. `src/protocol/messages.ts` is the other side; change both and
 //! [`PROTOCOL_VERSION`] together.
@@ -11,14 +11,21 @@ use codeatlas_core::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScannedFile<'a> {
+    pub path: &'a str,
+    pub size_bytes: u64,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Request<'a> {
     pub protocol: u32,
     pub root: &'a str,
-    pub files: Vec<&'a str>,
+    pub files: Vec<ScannedFile<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_size_mb: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -311,13 +318,16 @@ mod tests {
         let request = Request {
             protocol: PROTOCOL_VERSION,
             root: "/repo",
-            files: vec!["a.ts"],
+            files: vec![ScannedFile {
+                path: "a.ts",
+                size_bytes: 23,
+            }],
             stack_size_mb: Some(64),
             max_memory_mb: None,
         };
         assert_eq!(
             serde_json::to_string(&request).unwrap(),
-            r#"{"protocol":1,"root":"/repo","files":["a.ts"],"stackSizeMb":64}"#
+            r#"{"protocol":2,"root":"/repo","files":[{"path":"a.ts","sizeBytes":23}],"stackSizeMb":64}"#
         );
     }
 }
