@@ -718,8 +718,9 @@ mod tests {
             std::fs::create_dir(path).unwrap();
         }
         std::fs::write(outside.join("canary.mjs"), "synthetic").unwrap();
-        // The walker expands any symlink in the temporary directory's prefix.
-        let inspected_blocked = inspectable_path(&blocked.canonicalize().unwrap()).unwrap();
+        // Compare resolved paths on both sides. The walk can expand a symlink
+        // on Unix or retain a different spelling of the same directory on Windows.
+        let inspected_blocked = blocked.canonicalize().unwrap();
         let injected = std::cell::Cell::new(false);
         let candidate = if terminal {
             blocked.join(".")
@@ -731,7 +732,10 @@ mod tests {
             &root.canonicalize().unwrap(),
             &root,
             |directory| {
-                if directory == inspected_blocked {
+                if directory
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved == inspected_blocked)
+                {
                     injected.set(true);
                     Err(std::io::Error::from(kind))
                 } else {
